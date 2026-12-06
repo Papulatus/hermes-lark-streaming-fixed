@@ -11,6 +11,7 @@ from typing import Any
 from gateway.config import Platform, StreamingConfig
 from gateway.platforms.base import MessageEvent, SendResult
 from gateway.session_context import get_session_env
+
 try:
     # Hermes >= 0.23.6: Feishu moved out of core and is imported as a plugin.
     from hermes_plugins.feishu import adapter as builtin
