@@ -78,6 +78,29 @@ So:
 - Do **not** add a Defender exclusion for the Hermes directory for this plugin
 - If you did either after reading an earlier version of these docs, you can revert both
 
+### Panel behaviour: only the newest one stays open
+
+A single turn usually produces several reasoning/tool panels. **Since 0.15.2+fixed, the moment a new panel appears the immediately preceding one collapses** — no need to wait for the turn to end, so the answer stays on screen.
+
+This works by appending, in the same `batch_update` that adds the panel, a `partial_update_element` carrying only `{"expanded": false}`. Feishu's component-level partial update lets you update a component's *attributes* (official streaming-update docs, capabilities section), and `expanded` is one; sending it alone avoids re-sending panel content into the card-size budget and avoids racing the incremental writes still going into the target panel.
+
+Two easily-confused options:
+
+| Option | Effect | Default |
+|---|---|---|
+| `collapse_previous_panel` | During streaming, keep only the newest panel open | `true` |
+| `panel_expanded` | Whether panels are open in the **completed** card | `false` |
+
+To restore the old behaviour (everything open while streaming, reconciled at the end):
+
+```yaml
+platforms:
+  feishu:
+    extra:
+      card:
+        collapse_previous_panel: false
+```
+
 ### What was fixed
 
 Hermes 0.23.6 moved Feishu out of core into the official `feishu` plugin, which changed the module path from `plugins.platforms.feishu` to `hermes_plugins.feishu`. Upstream hard-imports the old path, so the plugin **fails during load** with:

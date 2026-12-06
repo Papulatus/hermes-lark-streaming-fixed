@@ -80,6 +80,29 @@ Plugin 'hermes-lark-streaming' called register_platform() after its load timed o
 - **不要**为了这个插件去给 Hermes 目录加 Defender 排除
 - 若你此前照旧版文档做过上述任一项，现在都可以撤回
 
+### 面板行为：流式时只展开最新的那个
+
+一轮回答里往往有好几个思考/工具面板。**0.15.2+fixed 起，新面板一出现，紧邻的上一个就自动收起**，不用等整轮结束——正文始终留在屏幕可见范围内。
+
+实现方式是在新增面板的同一批 `batch_update` 里追加一条只带 `{"expanded": false}` 的 `partial_update_element`。飞书的组件级局部更新允许更新组件的**属性**（官方流式更新文档·能力特性），`expanded` 正是属性；只传它而不重发面板内容，既省卡片体积配额，也不会打断目标面板仍在进行的增量写入。
+
+两个相关选项容易混：
+
+| 选项 | 作用 | 默认 |
+|---|---|---|
+| `collapse_previous_panel` | **流式过程中**只让最新面板展开，旧的自动收起 | `true` |
+| `panel_expanded` | **收尾后**那张完成态卡片里面板是开还是合 | `false` |
+
+想恢复"流式期间全部展开、最后再一起处理"的旧行为：
+
+```yaml
+platforms:
+  feishu:
+    extra:
+      card:
+        collapse_previous_panel: false
+```
+
 ### 修了什么
 
 Hermes 0.23.6 把飞书移出内核，改由官方 `feishu` 插件提供，模块路径随之从 `plugins.platforms.feishu` 变为 `hermes_plugins.feishu`。上游插件硬 import 旧路径，于是**加载阶段就失败**，日志报：
