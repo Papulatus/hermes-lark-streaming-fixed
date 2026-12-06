@@ -30,6 +30,17 @@ Hermes 飞书 / Lark CardKit 2.0 流式卡片插件。0.14.0 起通过 Hermes �
 | 插件 ID | `hermes-lark-streaming` | 相同（升级无需重装/重配） |
 | 配置项与卡片渲染 | — | 完全一致 |
 
+### 平台身份（容易看错的一点）
+
+插件在代码里注册的平台身份是**独立名字** `feishu-streaming`（上游 commit `eb186c1`「独立平台身份，避免内置 feishu 抢注册」引入，本分支原样保留），**不是** `feishu`。
+
+但**配置读取兼容两个名字**：`config.py` 读取 `display.platforms.feishu` 与 `display.platforms.feishu-streaming` 时会依次尝试，因此：
+
+- **你现有的 `platforms.feishu`、`display.platforms.feishu`、`platforms.feishu.extra.card` 配置全部照旧有效**，不必新增 `feishu-streaming` 段，也不必改 Cron 投递目标
+- 上游 README 里「替换 `feishu` 的展示适配器、不另建渠道」的说法**不够精确**——实际是注册了独立平台身份，同时向后兼容 `feishu` 配置键
+
+这一点只影响你排查问题时的判断，不影响使用。
+
 ### 修了什么
 
 Hermes 0.23.6 把飞书移出内核，改由官方 `feishu` 插件提供，模块路径随之从 `plugins.platforms.feishu` 变为 `hermes_plugins.feishu`。上游插件硬 import 旧路径，于是**加载阶段就失败**，日志报：

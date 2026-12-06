@@ -28,6 +28,17 @@ This fork is based on upstream `0.14.0` and makes a **compatibility fix only** �
 | Plugin ID | `hermes-lark-streaming` | identical (no reinstall or reconfiguration) |
 | Config keys and rendering | — | identical |
 
+### Platform identity (the easy thing to get wrong)
+
+The plugin registers its platform under an **independent name**, `feishu-streaming` (introduced upstream in commit `eb186c1`, "independent platform identity so the built-in feishu cannot win the registration"; kept as-is in this fork) — **not** `feishu`.
+
+However, **config reading accepts both names**: `config.py` tries `display.platforms.feishu` and `display.platforms.feishu-streaming` in turn, so:
+
+- **Your existing `platforms.feishu`, `display.platforms.feishu` and `platforms.feishu.extra.card` settings keep working** — no need to add a `feishu-streaming` section or change cron delivery targets
+- The upstream README's wording "replaces the `feishu` presentation adapter, no separate channel" is **imprecise** — the plugin registers an independent platform identity while staying backward compatible with the `feishu` config keys
+
+This only matters when you are diagnosing the setup; it does not affect usage.
+
 ### What was fixed
 
 Hermes 0.23.6 moved Feishu out of core into the official `feishu` plugin, which changed the module path from `plugins.platforms.feishu` to `hermes_plugins.feishu`. Upstream hard-imports the old path, so the plugin **fails during load** with:
