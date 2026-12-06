@@ -1,4 +1,4 @@
-# Hermes Lark Streaming
+# Hermes Lark Streaming (fixed)
 
 [![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -6,6 +6,10 @@
 [English](README.en.md)
 
 ![Hermes Lark Streaming](assets/cover.jpg)
+
+> **本仓库是 [`Papulatus/hermes-lark-streaming-fixed`](https://github.com/Papulatus/hermes-lark-streaming-fixed)，基于上游 [`Cheerwhy/hermes-lark-streaming`](https://github.com/Cheerwhy/hermes-lark-streaming) `0.14.0` 的兼容性修复分支。**
+>
+> 上游插件在 Hermes 0.23.6 起**无法加载**（原因见[与上游的差异](#与上游的差异)）。本分支修好了这个问题，且**插件 ID、配置项、卡片行为与上游完全一致**——升级只需换安装地址，不必重新配置。
 
 Hermes 飞书 / Lark CardKit 2.0 流式卡片插件。0.14.0 起通过 Hermes 原生平台接口接入，在 Gateway 进程内运行。
 
@@ -15,9 +19,50 @@ Hermes 飞书 / Lark CardKit 2.0 流式卡片插件。0.14.0 起通过 Hermes �
 - 卡片失败时交回内置回复链路
 - 不修改 Hermes 源码，不使用 AST 注入、monkey-patch 或 sidecar
 
+## 与上游的差异
+
+本分支基于上游 `0.14.0`，**只做兼容性修复**，不改变任何卡片行为、配置项或插件 ID。
+
+| 项目 | 上游 0.14.0 | 本分支 0.14.1+fixed |
+| --- | --- | --- |
+| Hermes **0.23.6+** 能否加载 | ✗ 加载即失败 | ✓ |
+| 旧版 Hermes（< 0.23.6） | ✓ | ✓（双路径回退，行为不变） |
+| 插件 ID | `hermes-lark-streaming` | 相同（升级无需重装/重配） |
+| 配置项与卡片渲染 | — | 完全一致 |
+
+### 修了什么
+
+Hermes 0.23.6 把飞书移出内核，改由官方 `feishu` 插件提供，模块路径随之从 `plugins.platforms.feishu` 变为 `hermes_plugins.feishu`。上游插件硬 import 旧路径，于是**加载阶段就失败**，日志报：
+
+```
+Failed to load plugin 'hermes-lark-streaming': No module named 'plugins.platforms.feishu'
+```
+
+修法是让官方模块的解析**双路径回退**，新旧 Hermes 都能用：
+
+```python
+try:
+    from hermes_plugins.feishu import adapter as builtin    # Hermes >= 0.23.6
+except ImportError:
+    from plugins.platforms.feishu import adapter as builtin  # Hermes < 0.23.6
+```
+
+**只需改 import 这一处。** 上游插件已经自己调用 `ctx.register_platform(...)`，只向官方适配器借用辅助函数（`FeishuAdapter._load_settings`、`feishu_deps_present`、`check_feishu_requirements`、`interactive_setup`、`_apply_yaml_config`），这些在官方插件 v2.0.0 中全部保留、签名未变，因此注册逻辑无需改动。
+
+> ⚠️ **官方 `feishu` 插件必须保持 `enabled`。** 本插件复用官方插件的适配器基类与连接能力，只替换展示层——禁用官方插件会连带把本插件弄坏。正确的三件套状态是：官方 `feishu` **启用** + 本插件**启用** + 其它独立 ID 的卡片插件（如 `feishu-card2`）**禁用**。
+
+### 版本号规则
+
+格式为 `<上游版本递增 patch>+fixed`：
+
+- 上游 `0.14.0` → 本分支 `0.14.1+fixed`
+- 相对上游旧版本判定为**更新**，不会被 `plugins check-updates` 误判成旧版；上游日后发 0.15.x 时也能正常识别
+- 用 `+fixed` 而非 `-fixed`：`-fixed` 不是合法的 PEP 440 版本，会让 Hermes 的版本比较（`packaging.version.Version`）抛异常，使更新检查永远返回「未知」
+
 ## 要求
 
 - Hermes **>= 0.22.0**，已配置内置飞书渠道
+  - Hermes **>= 0.23.6** 需官方 `feishu` 插件处于启用状态（插件化后的飞书由它提供）
 - Python >= 3.11；Hermes 的运行环境由 Hermes 自己管理
 - `lark-oapi >= 1.6.4`、`PyYAML >= 6.0`
 - 飞书应用具备消息发送/回复、CardKit 读写和所用媒体权限
@@ -27,10 +72,12 @@ Hermes 飞书 / Lark CardKit 2.0 流式卡片插件。0.14.0 起通过 Hermes �
 ## 安装
 
 ```bash
-hermes plugins install https://github.com/Cheerwhy/hermes-lark-streaming
+hermes plugins install https://github.com/Papulatus/hermes-lark-streaming-fixed
 hermes plugins enable hermes-lark-streaming
 hermes gateway restart
 ```
+
+从上游切换过来无需改配置：插件 ID 与配置项均保持一致，换地址重装即可。
 
 本地开发可将仓库符号链接到 `~/.hermes/plugins/hermes-lark-streaming`，再执行上述启用和重启命令。修改源码后重启 Gateway 生效。
 
@@ -162,7 +209,9 @@ display:
 
 ![消息打断后的卡片](assets/interrupt.jpg)
 
-以上为既有渲染效果截图，实际展示取决于卡片配置与宿主版本。0.14.0 原生接入已通过自动化测试，真实飞书端验收尚未执行。
+以上为既有渲染效果截图，实际展示取决于卡片配置与宿主版本。
+
+**本分支的修复已在真实飞书环境验收**：Hermes 0.23.6 下加载正常、卡片创建与流式更新正常、思考面板折叠正常、页脚五字段（`status`/`elapsed`/`context`/`model`/`tokens`）渲染正常。验收覆盖 macOS 宿主与 Linux 容器两种部署。
 
 ## 停用与诊断
 
@@ -172,6 +221,19 @@ hermes gateway restart
 ```
 
 停用后恢复内置飞书展示。`python -m hermes_lark_streaming verify` 只读检查宿主接口和遗留注入，不会发消息或改配置。旧 `install`、`uninstall`、`restore` 补丁命令已移除。
+
+加载失败的排查顺序（Hermes 0.23.6+）：
+
+```bash
+# 1) 日志里是否还有加载失败；注意「重启后」的记录才算数
+grep "Failed to load plugin 'hermes-lark-streaming'" ~/.hermes/logs/agent.log | tail
+
+# 2) 确认官方 feishu 插件处于启用状态（本插件依赖它提供适配器）
+hermes plugins list | grep -E 'feishu|hermes-lark'
+
+# 3) 确认插件确实在跑：正常时每秒都会有 CardKit 更新
+grep hermes_lark_streaming ~/.hermes/logs/agent.log | tail
+```
 
 ## 开发与验证
 
@@ -192,7 +254,7 @@ CI 固定测试 Hermes 0.22.0 和 0.22.5。API 测试使用模拟飞书服务，
 
 ## 贡献者
 
-感谢以下贡献者的 Issue 和 PR：
+上游项目 [Cheerwhy/hermes-lark-streaming](https://github.com/Cheerwhy/hermes-lark-streaming) 由 Cheerwhy 与以下贡献者共同完成，本分支在此致谢：
 
 <a href="https://github.com/Mxin-9527"><img src="https://avatars.githubusercontent.com/u/178271393?v=4&s=64" width="48" height="48" style="border-radius:50%" /></a>
 <a href="https://github.com/gitteeee"><img src="https://avatars.githubusercontent.com/u/128769493?v=4&s=64" width="48" height="48" style="border-radius:50%" /></a>

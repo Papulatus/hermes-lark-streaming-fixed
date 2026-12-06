@@ -1,4 +1,4 @@
-# Hermes Lark Streaming
+# Hermes Lark Streaming (fixed)
 
 [![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -7,15 +7,60 @@
 
 ![Hermes Lark Streaming](assets/cover.jpg)
 
+> **This is [`Papulatus/hermes-lark-streaming-fixed`](https://github.com/Papulatus/hermes-lark-streaming-fixed), a compatibility-fix fork of [`Cheerwhy/hermes-lark-streaming`](https://github.com/Cheerwhy/hermes-lark-streaming) `0.14.0`.**
+>
+> The upstream plugin **fails to load on Hermes 0.23.6+** (see [Differences from upstream](#differences-from-upstream)). This fork fixes that, keeping the **plugin ID, configuration keys and card behaviour identical to upstream** — switching over means changing the install URL only.
+
 Feishu/Lark CardKit 2.0 streaming cards for **Hermes >= 0.22.0**.
 
 Version 0.14.0 uses Hermes's native platform registry and stream frame contract. It subclasses the built-in Feishu adapter and keeps the `feishu` platform identity, credentials, authorization, sessions, threads and cron targets. Everything runs inside the Gateway process: no source patches, AST rewriting, monkey-patching or sidecar.
 
 The existing card renderer provides reasoning/tool panels, image handling and long-card splitting. Native hooks supply supplemental telemetry; native stream frames are the only source of answer text. The registered standalone sender supports cron deliveries without a running Gateway.
 
+## Differences from upstream
+
+This fork is based on upstream `0.14.0` and makes a **compatibility fix only** — no card behaviour, configuration key or plugin ID is changed.
+
+| | Upstream 0.14.0 | This fork 0.14.1+fixed |
+| --- | --- | --- |
+| Loads on Hermes **0.23.6+** | ✗ fails at load | ✓ |
+| Older Hermes (< 0.23.6) | ✓ | ✓ (dual-path fallback, same behaviour) |
+| Plugin ID | `hermes-lark-streaming` | identical (no reinstall or reconfiguration) |
+| Config keys and rendering | — | identical |
+
+### What was fixed
+
+Hermes 0.23.6 moved Feishu out of core into the official `feishu` plugin, which changed the module path from `plugins.platforms.feishu` to `hermes_plugins.feishu`. Upstream hard-imports the old path, so the plugin **fails during load** with:
+
+```
+Failed to load plugin 'hermes-lark-streaming': No module named 'plugins.platforms.feishu'
+```
+
+The fix makes the official module resolve through a **dual-path fallback**, working on both old and new Hermes:
+
+```python
+try:
+    from hermes_plugins.feishu import adapter as builtin    # Hermes >= 0.23.6
+except ImportError:
+    from plugins.platforms.feishu import adapter as builtin  # Hermes < 0.23.6
+```
+
+**That single import is the whole fix.** Upstream already calls `ctx.register_platform(...)` itself and only borrows helpers from the official adapter (`FeishuAdapter._load_settings`, `feishu_deps_present`, `check_feishu_requirements`, `interactive_setup`, `_apply_yaml_config`). All of those survive in official plugin v2.0.0 with unchanged signatures, so the registration logic needs no change.
+
+> ⚠️ **The official `feishu` plugin must stay `enabled`.** This plugin reuses the official plugin's adapter base class and connection, replacing only the presentation layer — disabling the official plugin breaks this plugin too. The working trio is: official `feishu` **enabled** + this plugin **enabled** + card plugins with their own platform ID (e.g. `feishu-card2`) **disabled**.
+
+### Versioning
+
+Format: `<upstream version with patch bumped>+fixed`.
+
+- Upstream `0.14.0` → this fork `0.14.1+fixed`
+- Compares as **newer** than the upstream release, so `plugins check-updates` will not mistake it for an old build; a genuine upstream 0.15.x is still detected correctly
+- `+fixed` rather than `-fixed`: the latter is not a valid PEP 440 version and makes Hermes's version comparison (`packaging.version.Version`) raise, leaving the update check permanently "unknown"
+
 ## Requirements
 
 - Hermes **>= 0.22.0** with the built-in Feishu channel configured
+  - On Hermes **>= 0.23.6** the official `feishu` plugin must be enabled (Feishu is plugin-provided after that release)
 - Python >= 3.11; Hermes manages its own runtime environment
 - `lark-oapi >= 1.6.4`, `PyYAML >= 6.0`
 - Feishu app permissions for sending/replying to messages, CardKit access and any media features used
@@ -25,10 +70,12 @@ Read the [migration guide](MIGRATION.md) before upgrading: remove old injections
 ## Installation
 
 ```bash
-hermes plugins install https://github.com/Cheerwhy/hermes-lark-streaming
+hermes plugins install https://github.com/Papulatus/hermes-lark-streaming-fixed
 hermes plugins enable hermes-lark-streaming
 hermes gateway restart
 ```
+
+Coming from upstream needs no configuration changes: the plugin ID and config keys are the same, so reinstalling from the new URL is enough.
 
 For local development, symlink the repository to `~/.hermes/plugins/hermes-lark-streaming`, then enable the plugin and restart as above. Restart the Gateway after source changes.
 
@@ -160,7 +207,9 @@ Interrupting an active response with a new message:
 
 ![Interrupted response](assets/interrupt.jpg)
 
-Screenshots show the existing renderer; appearance depends on card settings and the host version. Native integration has passed automated tests; live Feishu acceptance for 0.14.0 is pending.
+Screenshots show the existing renderer; appearance depends on card settings and the host version.
+
+**This fork's fix is verified against live Feishu**: on Hermes 0.23.6 the plugin loads, cards are created and updated while streaming, the reasoning panel collapses on completion, and the five-field footer (`status`/`elapsed`/`context`/`model`/`tokens`) renders. Acceptance covered both a macOS host and a Linux container deployment.
 
 ## Disabling and diagnostics
 
@@ -170,6 +219,19 @@ hermes gateway restart
 ```
 
 Disabling restores built-in Feishu rendering. `python -m hermes_lark_streaming verify` checks local native interfaces and leftover injections without sending messages or changing configuration. The old patch commands `install`, `uninstall` and `restore` have been removed.
+
+Diagnosing a load failure on Hermes 0.23.6+:
+
+```bash
+# 1) Any load failures left? Only entries AFTER the restart count.
+grep "Failed to load plugin 'hermes-lark-streaming'" ~/.hermes/logs/agent.log | tail
+
+# 2) Is the official feishu plugin enabled? This plugin depends on it for the adapter.
+hermes plugins list | grep -E 'feishu|hermes-lark'
+
+# 3) Is the plugin actually running? A healthy instance emits CardKit updates continuously.
+grep hermes_lark_streaming ~/.hermes/logs/agent.log | tail
+```
 
 ## Development and validation
 
@@ -190,7 +252,7 @@ For real outbound checks, set `FEISHU_E2E_APP_ID` and `FEISHU_E2E_APP_SECRET`, t
 
 ## Contributors
 
-Thanks to our contributors for their issues and pull requests:
+The upstream project [Cheerwhy/hermes-lark-streaming](https://github.com/Cheerwhy/hermes-lark-streaming) is the work of Cheerwhy and the contributors below; this fork thanks them:
 
 <a href="https://github.com/Mxin-9527"><img src="https://avatars.githubusercontent.com/u/178271393?v=4&s=64" width="48" height="48" style="border-radius:50%" /></a>
 <a href="https://github.com/gitteeee"><img src="https://avatars.githubusercontent.com/u/128769493?v=4&s=64" width="48" height="48" style="border-radius:50%" /></a>

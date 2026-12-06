@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **独立平台身份 `feishu-streaming`**：不再复用内置 `feishu` 平台注册，避免两者同时注册时内置适配器胜出、回答永远走原生消息（卡片只剩过程面板）。与 Aowen 版采用同样的平台隔离方式，但保留本插件的增量流式渲染。迁移需关闭 `platforms.feishu`、启用 `platforms.feishu-streaming`，并把 cron 投递目标改为 `feishu-streaming:<chat_id>`；会话键会变，旧线程不续。
 
+## [0.14.1+fixed] - 2026-12-06
+
+上游 `0.14.0` 的兼容性修复分支（本仓库 `Papulatus/hermes-lark-streaming-fixed`）。插件 ID、配置项与卡片行为与上游保持一致，仅修复加载兼容性——从上游切换过来只需更换安装地址。
+
+### 修复
+
+- **兼容 Hermes >= 0.23.6（致命）**：飞书移出内核后，官方模块路径由 `plugins.platforms.feishu` 变为 `hermes_plugins.feishu`。原先的硬 import 使插件在加载阶段即失败，日志报 `Failed to load plugin 'hermes-lark-streaming': No module named 'plugins.platforms.feishu'`，飞书流式卡片完全失效。现改为**双路径回退**——优先 `hermes_plugins.feishu`，回退 `plugins.platforms.feishu`——新旧 Hermes 均可加载。
+- 官方适配器的辅助接口（`FeishuAdapter._load_settings`、`feishu_deps_present`、`check_feishu_requirements`、`interactive_setup`、`_apply_yaml_config`）在官方插件 v2.0.0 中签名未变，注册逻辑无需改动；本修复只涉及 import 解析，不改动任何渲染行为。
+- 版本号改用 `<上游 patch+1>+fixed` 形式，本分支首版为 `0.14.1+fixed`。写 `+fixed` 而非 `-fixed`：后者不符合 PEP 440，会让 Hermes 的版本比较（`packaging.version.Version`）抛异常，使 `plugins check-updates` 恒返回「未知」。
+
+### 说明
+
+- **官方 `feishu` 插件必须保持启用**：本插件复用其适配器基类与连接能力，只替换展示层；禁用官方插件会连带使本插件失效。正确组合为官方 `feishu` 启用 + 本插件启用 + 其它独立平台 ID 的卡片插件禁用。
+- 已在真实飞书环境验收：Hermes 0.23.6 下加载、卡片创建、流式更新、思考面板折叠、五字段页脚（`status`/`elapsed`/`context`/`model`/`tokens`）渲染均正常；覆盖 macOS 宿主与 Linux 容器两种部署。
+
 ## [0.14.0] - 2026-11-02
 
 ### 变更
