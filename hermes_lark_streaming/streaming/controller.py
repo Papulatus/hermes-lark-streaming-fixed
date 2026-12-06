@@ -29,6 +29,7 @@ from .segment_helper import (
     ELEMENT_THRESHOLD,
     FOOTER_RESERVE,
     build_add_segment_action,
+    build_panel_collapse_action,
     build_reasoning_finalized_action,
     build_tool_update_action,
     estimate_segment_elements,
@@ -241,6 +242,19 @@ class StreamingController:
                 new_el_estimates[seg.el_id] = estimated
                 new_el_total += estimated
                 actions.append(build_add_segment_action(seg, all_steps, text_size=self._cfg.body_text_size))
+                if (
+                    self._cfg.collapse_previous_panel
+                    and seg.type in (SegmentType.REASONING, SegmentType.TOOL)
+                ):
+                    # 只展开最新的那个面板：把紧邻的上一个收起来。
+                    # 更早的面板在上一次新面板出现时就已经收起，这里重复下发只会白占
+                    # 飞书 10 次/秒 的卡片操作配额。
+                    # 不按 created 过滤：同一批 flush 里刚 add 的面板也会出现在 segments[:i]，
+                    # 而它的 add 动作排在本次 collapse 之前，先加后收正是想要的效果。
+                    for prev in reversed(segments[:i]):
+                        if prev.type in (SegmentType.REASONING, SegmentType.TOOL):
+                            actions.append(build_panel_collapse_action(prev.el_id))
+                            break
                 if (
                     seg.type == SegmentType.TOOL
                     and i + 1 < len(segments)

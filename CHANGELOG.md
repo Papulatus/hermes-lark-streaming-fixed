@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.2+fixed] - 2026-12-07
+
+### 新增
+
+- **只展开最新的面板：新的思考/工具面板一出现，紧邻的上一个自动收起**，不必等整轮回答结束。
+
+  此前流式过程中每个 reasoning / tool 面板都以 `expanded=True` 建出来，一轮里几个面板会同时摊开，正文被挤到屏幕外；只有收尾重建卡片时才按 `panel_expanded` 一起处理。现在在新面板出现的同一批 `batch_update` 里，追加一条只带 `{"expanded": false}` 的 `partial_update_element`，把紧邻的上一个面板收起来。
+
+  飞书的组件级局部更新允许"更新组件内容或属性"（官方流式更新文档·能力特性），`expanded` 属于属性，因此可以单独下发；只传 `expanded` 而不重复携带面板内容，避免浪费卡片体积配额、也不干扰仍在对目标面板进行的增量写入。
+
+  同一批 flush 里刚 `add` 的面板也会被纳入，因为它的 add 动作排在这条 collapse 之前——先加后收正是所需顺序。
+
+### 配置
+
+- 新增 `platforms.feishu.extra.card.collapse_previous_panel`（默认 `true`）。设为 `false` 可恢复旧行为：流式期间所有面板保持展开，收尾时统一处理。
+
+### 说明
+
+- 与 `panel_expanded` 是两件事：后者只决定**收尾后**的那张完成态卡片里面板开还是合。
+
 ## [0.15.1+fixed] - 2026-12-07
 
 ### 修复

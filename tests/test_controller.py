@@ -360,3 +360,87 @@ async def test_unrelated_batch_update_error_does_not_rotate(controller):
     await controller.frame("t", "chat", "答案", reply_to="in", source_id="in", finalize=True)
 
     assert controller._client.cardkit_create.call_count == 1
+
+
+def _collapse_actions(controller) -> list[str]:
+    """收集所有"收起面板"（只带 expanded=False）的 partial update action。"""
+    found: list[str] = []
+    for call in controller._client.cardkit_batch_update.call_args_list:
+        actions = call.args[1] if len(call.args) > 1 else None
+        for action in actions or []:
+            if action.get("action") != "partial_update_element":
+                continue
+            partial = (action.get("params") or {}).get("partial_element") or {}
+            if partial == {"expanded": False}:
+                found.append((action["params"] or {}).get("element_id"))
+    return found
+
+
+def _reasoning_panel_ids(controller, turn: str) -> list[str]:
+    segments = controller.turns[turn].session.segment_state.segments
+    return [s.el_id for s in segments if s.type == SegmentType.REASONING]
+
+
+@pytest.mark.asyncio
+async def test_new_panel_collapses_the_previous_one(controller, tmp_path):
+    """只展开最新面板：新 reasoning 面板出现时，紧邻的上一个自动收起."""
+    (tmp_path / "config.yaml").write_text("display:\n  show_reasoning: true\n")
+    await controller.frame("t", "chat", "", reply_to="in", source_id="in")
+
+    # flush 是防抖的，测试里必须显式推进，否则 batch_update 一次都不会发生
+    async def flush() -> None:
+        session = controller.turns["t"].session
+        await session.flush.flush_now(lambda: controller._do_flush(session))
+
+    await controller.observe("in", "reasoning", {"delta": "第一段思考"})
+    await flush()
+    await controller.frame("t", "chat", "中间回答", reply_to="in", source_id="in")
+    await flush()
+    await controller.observe("in", "reasoning", {"delta": "第二段思考"})
+    await flush()
+    await controller.frame("t", "chat", "中间回答二", reply_to="in", source_id="in")
+    await flush()
+
+    panels = _reasoning_panel_ids(controller, "t")
+    assert len(panels) >= 2, panels
+    collapsed = _collapse_actions(controller)
+    # 第一个面板必须被收起；最新的那个不许被收起（它应当保持展开）
+    assert panels[0] in collapsed, (panels, collapsed)
+    assert panels[-1] not in collapsed, (panels, collapsed)
+    await controller.close()
+
+
+@pytest.mark.asyncio
+async def test_collapse_previous_panel_can_be_disabled(tmp_path):
+    """collapse_previous_panel: false 时恢复旧行为——旧面板不被收起.
+
+    该选项经 Config(extra=...) 传入（_card_options 读的是 extra，不是磁盘配置），
+    所以这里自建 controller，不用默认 fixture。
+    """
+    (tmp_path / "config.yaml").write_text("display:\n  show_reasoning: true\n")
+    cfg = Config(tmp_path, extra={"card": {"collapse_previous_panel": False}})
+    client = create_autospec(FeishuClient, instance=True)
+    client.cardkit_create.return_value = "card"
+    client.reply_card_by_id.return_value = "message"
+    client.send_card_to_chat.return_value = "message"
+    controller = StreamCardController(cfg, client)
+
+    await controller.frame("t", "chat", "", reply_to="in", source_id="in")
+
+    async def flush() -> None:
+        session = controller.turns["t"].session
+        await session.flush.flush_now(lambda: controller._do_flush(session))
+
+    await controller.observe("in", "reasoning", {"delta": "第一段思考"})
+    await flush()
+    await controller.frame("t", "chat", "中间回答", reply_to="in", source_id="in")
+    await flush()
+    await controller.observe("in", "reasoning", {"delta": "第二段思考"})
+    await flush()
+    await controller.frame("t", "chat", "中间回答二", reply_to="in", source_id="in")
+    await flush()
+
+    panels = _reasoning_panel_ids(controller, "t")
+    assert len(panels) >= 2, panels
+    assert _collapse_actions(controller) == []
+    await controller.close()

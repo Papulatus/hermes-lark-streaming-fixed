@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hermes_lark_streaming.streaming.segment_helper import (
+    build_panel_collapse_action,
     ELEMENT_THRESHOLD,
     FOOTER_RESERVE,
     estimate_segment_elements,
@@ -78,3 +79,11 @@ def test_find_tool_split_offset_returns_none_for_single_step() -> None:
     seg = Segment(SegmentType.TOOL, "tool")
 
     assert find_tool_split_offset(base_count=1, seg=seg, all_steps=[_step()]) is None
+
+
+def test_build_panel_collapse_action_only_carries_expanded():
+    """收起动作只下发 expanded=False，不重复携带面板内容."""
+    action = build_panel_collapse_action("reasoning_0_panel")
+    assert action["action"] == "partial_update_element"
+    assert action["params"]["element_id"] == "reasoning_0_panel"
+    assert action["params"]["partial_element"] == {"expanded": False}

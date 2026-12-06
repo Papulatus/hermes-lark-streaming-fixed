@@ -57,6 +57,17 @@ class Config:
         return bool(sec.get("panel_expanded", False))
 
     @property
+    def collapse_previous_panel(self) -> bool:
+        """流式过程中是否只让最新面板展开、自动收起上一个.
+
+        默认开启：否则一轮里几个思考/工具面板会同时摊开，正文被挤到屏幕外。
+        用 ``platforms.feishu.extra.card.collapse_previous_panel: false`` 可关掉，
+        恢复"全部保持展开，收尾时才一起收起"的旧行为。
+        """
+        sec = self._card_options()
+        return bool(sec.get("collapse_previous_panel", True))
+
+    @property
     def show_reasoning(self) -> bool:
         """是否展示推理过程（display.platforms.feishu.show_reasoning → display.show_reasoning）.
 

@@ -141,3 +141,21 @@ def build_tool_update_action(
             },
         },
     }
+
+
+def build_panel_collapse_action(element_id: str) -> dict[str, Any]:
+    """收起一个已存在的折叠面板——只改 ``expanded``，不动面板内容.
+
+    飞书的组件级局部更新允许"更新组件内容或属性"（官方流式更新文档，能力特性一节），
+    ``expanded`` 属于属性，因此可以单独下发。用它实现"只展开最新面板、之前的自动收起"。
+
+    只传 ``expanded`` 是有意为之：partial update 会与面板既有的 header/elements 合并，
+    重复传内容既浪费卡片体积配额，也会把仍在对目标面板做增量写入的请求搅在一起。
+    """
+    return {
+        "action": "partial_update_element",
+        "params": {
+            "element_id": element_id,
+            "partial_element": {"expanded": False},
+        },
+    }
