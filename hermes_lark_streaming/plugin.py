@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -53,6 +54,14 @@ def register(ctx: Any) -> None:
         settings = builtin.FeishuAdapter._load_settings(config.extra or {})
         return bool(settings.app_id and settings.app_secret)
 
+    # 证据日志：同名注册靠 last-writer-wins，是否真的覆盖了官方适配器，
+    # 只能从 agent.log 的这行确认。别删——排查"消息没走卡片"时它是第一手证据。
+    logging.getLogger(__name__).info(
+        "register(): platform=%r adapter=%s — same-name registration overrides the official "
+        "feishu adapter (our plugin loads after 'feishu', so we win)",
+        PLATFORM,
+        FeishuStreamingAdapter.__name__,
+    )
     ctx.register_platform(
         name=PLATFORM,
         label="Feishu / Lark Streaming Cards",

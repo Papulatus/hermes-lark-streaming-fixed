@@ -11,8 +11,16 @@ import yaml
 DEFAULT_DOMAIN = "https://open.feishu.cn"  # SDK 根域名，Larksuite 用 https://open.larksuite.com
 LARK_DOMAIN = "https://open.larksuite.com"
 
-# 平台身份：用独立名字，避免和内置 feishu 平台抢注册（同 Aowen 的做法）
-PLATFORM = "feishu-streaming"
+# 平台身份：**刻意与官方 feishu 插件同名**，注册时覆盖它的适配器。
+#
+# 为什么不用独立名字（上游 eb186c1 的做法）：Hermes 会同时连接两个平台，
+# 而两者消费的是同一个飞书 app 的消息 —— 谁先抢到谁处理。实测 1547 条走官方
+# `feishu`（普通消息、无卡片）对 12 条走 `feishu-streaming`，也就是绝大多数
+# 回复丢掉了流式卡片和页脚。
+#
+# 同名注册靠 Hermes 的 last-writer-wins：`resolve_plugin_load_order` 按
+# requires_plugins 依赖排序，本插件排在官方 feishu 之后，因此覆盖生效。
+PLATFORM = "feishu"
 
 
 def hermes_home() -> Path:
