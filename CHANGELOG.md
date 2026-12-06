@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.1+fixed] - 2026-12-07
+
+### 修复
+
+- **插件加载不再超时，Windows 用户无需任何配置即可使用。**
+
+  Hermes 给每个插件的 `import + register()` 只有 `plugins.load_timeout_seconds` 的预算（**默认 10 秒**）。官方 `feishu` 插件是 `bundled` 来源、适配器惰性加载，不占这份预算；本插件是 `git` 来源，全部代码都在预算内跑。而 `lark_oapi` 在 Windows 上首次 import 就要 **10-14 秒**（10728 个 `.py` 文件被 Defender 实时逐个扫描），于是加载必然超时。
+
+  超时的后果不是"慢"，而是**静默失效**：Hermes 把随后的 `register_platform()` 与全部 `register_hook()` 当作无效调用丢弃。
+
+  ```
+  Failed to load plugin 'hermes-lark-streaming': load timed out after 60s
+  Plugin 'hermes-lark-streaming' called register_platform() after its load timed out; ignored
+  ```
+
+  结果是插件显示 `enabled`、平台也连上了，但走的全是官方适配器——没有卡片、没有页脚。这也是"插件时灵时不灵"在 Windows 上的另一副面孔。
+
+  **修法**：`register()` 只登记工厂函数与包装函数，真正的 import 推迟到首次校验/连接时发生，那时已不在加载超时窗口内。实测插件模块 import 从 10-14 秒降到 **0.04 秒**，注册阶段 `lark_oapi` 不在 `sys.modules` 中。在一台 Windows 机器上删除 `plugins.load_timeout_seconds`（回到默认 10 秒）后验证：注册成功、`Gateway running with 1 platform(s)`、零条 "ignored" 记录。
+
+- `__main__.legacy_files()` 不再整文件读取 Hermes 核心模块（改为只读文件头部），避免启动时无谓的 I/O。
+
+### 说明
+
+- 若你此前照文档调高了 `plugins.load_timeout_seconds`（或给 Hermes 目录加了 Defender 排除），现在都可以撤回：本版不再需要。
+
 ## [0.15.0+fixed] - 2026-12-06
 
 ### 修复
