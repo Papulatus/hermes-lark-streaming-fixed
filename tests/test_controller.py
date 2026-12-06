@@ -328,3 +328,35 @@ async def test_sequence_recovery_is_bounded_and_only_handles_conflicts(controlle
     assert error.value.code == code
     assert operation.await_count == attempts
     assert len({c.kwargs["request_id"] for c in operation.await_args_list}) == 1
+
+
+@pytest.mark.asyncio
+async def test_oversized_card_rotates_instead_of_dropping_the_reply(controller):
+    """卡片写满时换卡续写：新卡会被建出来，而不是放弃这一轮、让回答退化成普通消息。
+
+    线上事故即此：长任务元素数只有 84（远低于 ELEMENT_THRESHOLD=180），
+    却先撞到飞书的体积上限 200860，事前预判不会拆卡。
+
+    走流式路径（不带 finalize）才会经过 _do_flush，finalize 走的是另一条完成路径。
+    """
+    oversize = FeishuAPIError(
+        "cardkit_batch_update: code=200860, msg=ErrMsg: card over max size;", code=200860
+    )
+    # 第一次 batch update 报写满，换卡之后的写入正常
+    controller._client.cardkit_batch_update.side_effect = [oversize] + [None] * 50
+
+    await controller.frame("t", "chat", "很长的答案", reply_to="in", source_id="in")
+    await asyncio.sleep(0.5)  # 等防抖 flush 跑完
+
+    # 换卡 = 又创建了一张卡（初始只有一张）
+    assert controller._client.cardkit_create.call_count >= 2
+
+
+@pytest.mark.asyncio
+async def test_unrelated_batch_update_error_does_not_rotate(controller):
+    """普通失败不该换卡——否则每次网络抖动都会多出一张空卡。"""
+    controller._client.cardkit_batch_update.side_effect = FeishuAPIError("deleted", code=231003)
+
+    await controller.frame("t", "chat", "答案", reply_to="in", source_id="in", finalize=True)
+
+    assert controller._client.cardkit_create.call_count == 1

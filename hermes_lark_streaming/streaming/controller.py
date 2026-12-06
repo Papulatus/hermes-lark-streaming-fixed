@@ -20,6 +20,7 @@ from ..feishu import (
     CARDKIT_SEQUENCE_CONFLICT,
     CARDKIT_STREAMING_CLOSED,
     FeishuAPIError,
+    is_card_too_large_error,
 )
 from .diagnostics import compact_ids, extract_missing_element_id, segment_state_for_log, summarize_actions
 from .flush import CARDKIT_MS
@@ -46,6 +47,10 @@ if TYPE_CHECKING:
     from .tooluse import ToolDisplayStep
 
 _logger = logging.getLogger("hermes_lark_streaming")
+
+# 卡片写满换卡后允许的最大连续重跑次数。正常情况下新卡是空的、一次就够；
+# 设上限是为了防御「新卡立刻又被撑满」这类异常（例如单条消息体积本身超限）。
+_MAX_ROTATE_ATTEMPTS = 4
 
 
 async def _resolve_answer_images(
@@ -165,8 +170,12 @@ class StreamingController:
             _logger.exception("_do_create_card failed")
             session.mark_failed()
 
-    async def _do_flush(self, session: CardSession) -> None:
-        """幂等 flush：按 segment 顺序处理结构性变更，超阈值时拆卡."""
+    async def _do_flush(self, session: CardSession, *, rotate_attempt: int = 0) -> None:
+        """幂等 flush：按 segment 顺序处理结构性变更，超阈值时拆卡.
+
+        ``rotate_attempt`` 用于「卡片写满后换卡」的重跑：换卡会新建一张空卡，本轮未写入的
+        segment 需要重新构建 actions 再写一次。带上限是为了防止新卡立刻又被撑满时无限重跑。
+        """
         if session.state.is_terminal or not session.card_id:
             return
         segment_state = session.segment_state
@@ -292,10 +301,16 @@ class StreamingController:
                 new_el_estimates[seg.el_id] = estimate
                 new_el_total += estimate - seg.element_estimate
 
-        if actions and not await self._do_batch_update(
-            session, segments, actions, new_el_ids, new_el_estimates, updated_tool_segs,
-        ):
-            return
+        if actions:
+            prev_split_index = session.split_index
+            if not await self._do_batch_update(
+                session, segments, actions, new_el_ids, new_el_estimates, updated_tool_segs,
+            ):
+                # 卡片写满时 _do_batch_update 已经换过卡（split_index 前移）：在新卡上重跑本轮，
+                # 把还没写进去的内容重建过去。没换卡就是普通失败，直接结束本轮。
+                if session.split_index != prev_split_index and rotate_attempt < _MAX_ROTATE_ATTEMPTS:
+                    await self._do_flush(session, rotate_attempt=rotate_attempt + 1)
+                return
 
         # ── 步骤 2: stream_element 刷脏文本 ──
         for seg in segments[session.split_index:]:
@@ -434,6 +449,24 @@ class StreamingController:
                             seg.el_id,
                         )
                         break
+            # 卡片写满（元素数量或体积超限）：换卡续写，而不是继续往同一张卡重试。
+            # 长任务常常元素数远低于 ELEMENT_THRESHOLD 就先撞到体积上限（200860），
+            # 主动拆卡的事前预判不会触发，所以必须在这里兜底接管。
+            if is_card_too_large_error(e):
+                if await self._rotate_oversize_card(session, segments):
+                    _logger.info(
+                        "CardKit card full, rotated to a new card: msg=%s card=%s code=%s seq=%d",
+                        session.message_id[:12],
+                        (session.card_id or "")[:12],
+                        getattr(e, "code", "-"),
+                        session.sequence,
+                    )
+                    return False
+                _logger.warning(
+                    "CardKit card full and rotation unavailable; giving up this flush: msg=%s code=%s",
+                    session.message_id[:12],
+                    getattr(e, "code", "-"),
+                )
             if not session.guard.terminate("batch_update", e):
                 self._handle_flush_error(e)
             return False
@@ -608,6 +641,30 @@ class StreamingController:
             new_card_id[:12],
         )
         return True
+
+    async def _rotate_oversize_card(self, session: CardSession, segments: list[Segment]) -> bool:
+        """卡片写满后的换卡兜底：封旧卡，把尚未写入的 segment 交给新卡重建。
+
+        与按 ``ELEMENT_THRESHOLD`` 事前预判的拆卡不同，这里是**事后**接管：飞书的体积
+        上限与元素数量无关，长任务可能在元素数很低时就把卡片撑满，事前预判不会触发。
+
+        返回 True 表示已换卡，调用方应重新 flush，让待建 segment 写进新卡。
+        """
+        if session.split_disabled:
+            # _create_streaming_card 连续失败时会置位；此时再换卡只会更糟。
+            return False
+
+        # 当前卡里第一个尚未写入的 segment —— 它及其之后的都归新卡。
+        split_idx = len(segments)
+        for i in range(session.split_index, len(segments)):
+            if not segments[i].created:
+                split_idx = i
+                break
+
+        # split_idx 允许等于 session.split_index —— 当前卡的内容一个都还没写进去就写满是很
+        # 常见的（卡片刚建好就装不下），此时新卡正好从头重建。真正的无限换卡风险由调用方
+        # 的 _MAX_ROTATE_ATTEMPTS 兜底，这里不能拦，否则正常场景会被误杀。
+        return await self._do_split_card(session, split_idx, [], set(), {}, [])
 
     def _handle_flush_error(self, e: FeishuAPIError) -> None:
         if e.code == CARDKIT_RATE_LIMITED:

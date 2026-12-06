@@ -87,9 +87,41 @@ class FeishuAPIError(RuntimeError):
 CARDKIT_RATE_LIMITED = 230020  # 频控
 CARDKIT_CONTENT_FAILED = 230099  # 卡片内容创建失败（通用码，需检查子错误）
 CARDKIT_ELEMENT_LIMIT = 11310  # 子码: 卡片元素数量超限
+CARDKIT_CARD_TOO_LARGE = 200860  # 卡片超出最大尺寸（体积，不是元素数量）
+CARDKIT_ELEMENT_LIMIT_TOTAL = 300305  # 卡片元素总数超限（独立码，非 230099 子码）
 CARDKIT_SEQUENCE_CONFLICT = 300317  # 操作序号未递增
 CARDKIT_STREAMING_CLOSED = 300309  # 卡片流式模式已关闭
 MSG_NOT_FOUND = 1000023  # 消息不存在/已删除
+
+# 卡片超出飞书限制的文案特征。飞书不同接口返回的 code 与文案并不一致
+# （11310 是 230099 的子码，200860/300305 是独立码），只认码必然漏判，
+# 所以与飞书官方 aamp 的实现一致，额外做一次大小写无关的文本匹配。
+_CARD_TOO_LARGE_NEEDLES = (
+    "card over max size",
+    "card too large",
+    "card content exceeds limit",
+    "element exceeds the limit",
+    "content exceeds limit",
+    "card exceeds size",
+    "request entity too large",
+    "payload too large",
+)
+
+
+def is_card_too_large_error(error: BaseException) -> bool:
+    """判断是否为「卡片超出飞书限制」类错误（元素数量或卡片体积）。
+
+    命中即说明这张卡已经写不进去了，调用方应当换卡续写，而不是继续往同一张卡重试。
+    长任务的卡片往往元素数远低于阈值却先撞到体积上限，因此单看元素数量的预判不够。
+    """
+    code = getattr(error, "code", None)
+    if code in (CARDKIT_ELEMENT_LIMIT, CARDKIT_CARD_TOO_LARGE, CARDKIT_ELEMENT_LIMIT_TOTAL):
+        return True
+    extract = getattr(error, "extract_sub_code", None)
+    if callable(extract) and extract() == CARDKIT_ELEMENT_LIMIT:
+        return True
+    text = str(error).lower()
+    return any(needle in text for needle in _CARD_TOO_LARGE_NEEDLES)
 
 
 @dataclass(frozen=True)

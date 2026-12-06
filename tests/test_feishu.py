@@ -209,3 +209,38 @@ async def test_stream_uuid_survives_sync_sdk_transient_retries(monkeypatch):
     bodies = [c.args[0].request_body for c in sdk.call_args_list]
     assert [b.sequence for b in bodies] == [5, 5]
     assert [b.uuid for b in bodies] == ["stream-operation"] * 2
+
+
+def test_is_card_too_large_error_recognises_all_three_codes() -> None:
+    """飞书「卡片写不下」有三条路径：11310 子码、200860 体积、300305 元素总数。"""
+    from hermes_lark_streaming.feishu import is_card_too_large_error
+
+    assert is_card_too_large_error(FeishuAPIError("x", code=11310))
+    assert is_card_too_large_error(FeishuAPIError("x", code=200860))
+    assert is_card_too_large_error(FeishuAPIError("x", code=300305))
+    # 230099 是通用码，11310 藏在消息文本里
+    assert is_card_too_large_error(
+        FeishuAPIError("Failed to create card content, ext=ErrCode: 11310; ...", code=230099)
+    )
+
+
+def test_is_card_too_large_error_falls_back_to_message_text() -> None:
+    """码不可靠时按文案兜底——线上真实报错正是这种形态。"""
+    from hermes_lark_streaming.feishu import is_card_too_large_error
+
+    assert is_card_too_large_error(
+        FeishuAPIError("cardkit_batch_update: code=200860, msg=ErrMsg: card over max size;")
+    )
+    assert is_card_too_large_error(
+        FeishuAPIError("cardkit_update: code=300305, msg=ErrMsg: element exceeds the limit;")
+    )
+    assert is_card_too_large_error(FeishuAPIError("Payload Too Large"))
+
+
+def test_is_card_too_large_error_ignores_unrelated_errors() -> None:
+    """限流、消息已删这类错误不能误判成卡片写满，否则会白白换卡。"""
+    from hermes_lark_streaming.feishu import is_card_too_large_error
+
+    assert not is_card_too_large_error(FeishuAPIError("rate limited", code=230020))
+    assert not is_card_too_large_error(FeishuAPIError("deleted", code=1000023))
+    assert not is_card_too_large_error(FeishuAPIError("sequence conflict", code=300317))
