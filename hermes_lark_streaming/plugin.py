@@ -32,7 +32,11 @@ def check_host() -> None:
 
 def register(ctx: Any) -> None:
     check_host()
-    from plugins.platforms.feishu import adapter as builtin
+    try:
+        # Hermes >= 0.23.6: Feishu moved out of core and is imported as a plugin.
+        from hermes_plugins.feishu import adapter as builtin
+    except ImportError:  # Hermes < 0.23.6: core still ships it.
+        from plugins.platforms.feishu import adapter as builtin
 
     from .adapter import FeishuStreamingAdapter
     from .hooks import (

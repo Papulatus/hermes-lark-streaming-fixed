@@ -11,7 +11,11 @@ from typing import Any
 from gateway.config import Platform, StreamingConfig
 from gateway.platforms.base import MessageEvent, SendResult
 from gateway.session_context import get_session_env
-from plugins.platforms.feishu import adapter as builtin
+try:
+    # Hermes >= 0.23.6: Feishu moved out of core and is imported as a plugin.
+    from hermes_plugins.feishu import adapter as builtin
+except ImportError:  # Hermes < 0.23.6: core still ships it.
+    from plugins.platforms.feishu import adapter as builtin
 
 from .cardkit.builder import build_static_card
 from .config import DEFAULT_DOMAIN, LARK_DOMAIN, PLATFORM, Config, hermes_home
