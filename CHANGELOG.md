@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.3+fixed] - 2026-12-07
+
+### 修复
+
+- **没有可关联卡片的轮次不再退回官方纯文本。** goal 自动继续、后台轮次、计划任务这类轮次**没有入站消息**，因此 `HERMES_SESSION_MESSAGE_ID` 为空，`cards.interim()` 找不到该更新哪张卡（它靠 `find_source(source_id)` 定位）。此前这两条路径直接调用官方 `send()`，于是消息在聊天里是普通 `text`，与插件其余输出长得不一样——看起来就是"插件没生效"。
+
+  实测 mini-wiki 的 goal 模式：最近 30 条消息里有 8 条是 `text`，全部出自这两条回退，内容包括 `⏳ Working — 6 min — iteration 20/300` 这类心跳，以及若干段本应显示在卡片里的中间叙述。
+
+  **改动**：`send()` 在 interim 分支取不到 `source_id`（或找不到卡片）时不再回退，继续走下面的静态卡片分支；`send_or_update_status()` 改为委托 `self.send()`，让 `⏳ Working` 这类状态心跳同样以卡片呈现。空内容仍然走官方路径——没有内容可渲染，发一张空卡没有意义。
+
+### 说明
+
+- 静态卡片是"插件渲染的简化卡片"（只有 markdown，没有页脚与思考/工具面板），因为这些轮次没有 API 用量数据可填。
+
 ## [0.15.2+fixed] - 2026-12-07
 
 ### 新增

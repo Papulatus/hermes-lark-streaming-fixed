@@ -1,6 +1,6 @@
 name: hermes-lark-streaming
 label: Feishu / Lark Streaming Cards
-version: "0.15.2+fixed"
+version: "0.15.3+fixed"
 kind: platform
 requires_hermes: ">=0.22.0"
 description: "In-process CardKit streaming platform for Hermes >= 0.22.0"

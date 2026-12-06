@@ -119,7 +119,11 @@ class FeishuStreamingAdapter(builtin.FeishuAdapter):
                 message_id = await self.cards.interim(source_id, content)
                 if message_id:
                     return SendResult(success=True, message_id=message_id)
-            return await super().send(chat_id, content, reply_to=reply_to, metadata=metadata)
+            # 没有 source_id（goal 自动继续、后台轮次、计划任务这类**没有入站消息**的
+            # 轮次），或 interim 找不到可关联的卡片时，**不要退回官方纯文本**：
+            # 那样这些消息在聊天里长得和插件无关，用户会以为插件没生效（实测
+            # mini-wiki 的 goal 模式：8 条普通 text 消息全出自这条回退路径）。
+            # 继续往下走静态卡片分支，至少保持与插件其余输出一致的渲染。
         # 后台通知按明确目标独立投递，不合并进前台活跃卡片
         if not content.strip():
             return await super().send(chat_id, content, reply_to=reply_to, metadata=metadata)
@@ -165,8 +169,11 @@ class FeishuStreamingAdapter(builtin.FeishuAdapter):
         content: str,
         metadata: dict | None = None,
     ) -> SendResult:
-        # 状态通报保留明确投递目标，不更新无法可靠关联的卡片
-        return await super().send(chat_id, content, metadata=metadata)
+        # 状态通报（心跳 "⏳ Working — N min"、进度）也走本插件的渲染，
+        # 不要直接 super().send —— 那会把它变成官方纯文本，在 goal / 长任务里
+        # 尤其显眼，用户会以为插件没生效（实测 mini-wiki 的 text 消息中就有它）。
+        # 仍保留明确投递目标：状态通报不更新无法可靠关联的卡片。
+        return await self.send(chat_id, content, metadata=metadata)
 
     async def interrupt_session_activity(
         self,
