@@ -59,6 +59,27 @@ INFO gateway.platform_registry: Platform 'feishu' re-registered (was plugin, now
 
 > **从更早版本升级**：如果你的配置里为旧文档加过 `platforms.feishu-streaming` 段或把它设成 `enabled: false`，请删掉——该平台名已不再注册。旧会话键 `...:feishu-streaming:...` 会被 Hermes 跳过（日志里是 `Skipping invalid routing entry`），新消息走 `feishu:` 键。
 
+### 加载预算：为什么你不需要动任何配置（尤其 Windows）
+
+Hermes 给每个插件的 `import + register()` 只留 `plugins.load_timeout_seconds` 的预算，**默认只有 10 秒**。官方 `feishu` 插件是 `bundled` 来源、适配器惰性加载，不占这份预算；本插件是 `git` 来源，整份代码都在预算里跑。
+
+问题出在 `lark_oapi`：在 Windows 上它**首次 import 就要 10-14 秒**（10728 个 `.py` 文件被 Defender 实时逐个扫描），于是插件加载撞上超时。**后果不是变慢，而是静默失效**——Hermes 把随后的 `register_platform()` 与全部 `register_hook()` 当作无效调用丢掉：
+
+```
+Failed to load plugin 'hermes-lark-streaming': load timed out after 60s (import + register() never returned)
+Plugin 'hermes-lark-streaming' called register_platform() after its load timed out; ignored
+```
+
+结果插件显示 `enabled`、平台也连着，但每条回复都走官方适配器——没有卡片、没有页脚。
+
+**0.15.1+fixed 起已在插件内修好**：`register()` 只登记工厂函数，真正的 import 推迟到首次校验/连接时（那时已不在超时窗口内）。实测插件模块 import 从 10-14 秒降到 **0.04 秒**，在**默认 10 秒**预算下注册成功、零条 ignored 记录。
+
+所以：
+
+- **不要**为了这个插件去调 `plugins.load_timeout_seconds`
+- **不要**为了这个插件去给 Hermes 目录加 Defender 排除
+- 若你此前照旧版文档做过上述任一项，现在都可以撤回
+
 ### 修了什么
 
 Hermes 0.23.6 把飞书移出内核，改由官方 `feishu` 插件提供，模块路径随之从 `plugins.platforms.feishu` 变为 `hermes_plugins.feishu`。上游插件硬 import 旧路径，于是**加载阶段就失败**，日志报：

@@ -57,6 +57,27 @@ INFO gateway.platform_registry: Platform 'feishu' re-registered (was plugin, now
 
 > **Upgrading from an earlier version**: if you added a `platforms.feishu-streaming` section or set it `enabled: false` following the old docs, remove it — that platform name is no longer registered. Old session keys (`...:feishu-streaming:...`) are skipped by Hermes (`Skipping invalid routing entry` in the log); new messages use `feishu:` keys.
 
+### The load budget: why you configure nothing (Windows especially)
+
+Hermes bounds each plugin's `import + register()` by `plugins.load_timeout_seconds` — **10 seconds by default**. The official `feishu` plugin is a `bundled` source with a lazily imported adapter, so it never pays that cost inside the budget; this plugin is a `git` source, so all of its code runs inside it.
+
+`lark_oapi` is the problem: on Windows its **first import takes 10-14 seconds** (10728 `.py` files scanned in real time by Defender), so the load hits the deadline. **The failure is silent, not slow** — Hermes discards the late `register_platform()` and every `register_hook()`:
+
+```
+Failed to load plugin 'hermes-lark-streaming': load timed out after 60s (import + register() never returned)
+Plugin 'hermes-lark-streaming' called register_platform() after its load timed out; ignored
+```
+
+The plugin then shows as `enabled` with a connected platform while every reply goes through the official adapter — no card, no footer.
+
+**Fixed in the plugin as of 0.15.1+fixed**: `register()` only registers factories; the real imports happen on first validation/connect, outside the timeout window. Measured: the plugin module's import drops from 10-14s to **0.04s**, and it registers cleanly under the **default 10s** budget with zero "ignored" lines.
+
+So:
+
+- Do **not** raise `plugins.load_timeout_seconds` for this plugin
+- Do **not** add a Defender exclusion for the Hermes directory for this plugin
+- If you did either after reading an earlier version of these docs, you can revert both
+
 ### What was fixed
 
 Hermes 0.23.6 moved Feishu out of core into the official `feishu` plugin, which changed the module path from `plugins.platforms.feishu` to `hermes_plugins.feishu`. Upstream hard-imports the old path, so the plugin **fails during load** with:
