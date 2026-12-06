@@ -28,16 +28,34 @@ This fork is based on upstream `0.14.0` and makes a **compatibility fix only** �
 | Plugin ID | `hermes-lark-streaming` | identical (no reinstall or reconfiguration) |
 | Config keys and rendering | — | identical |
 
-### Platform identity (the easy thing to get wrong)
+### Platform identity: **deliberately the same name as the official `feishu`**
 
-The plugin registers its platform under an **independent name**, `feishu-streaming` (introduced upstream in commit `eb186c1`, "independent platform identity so the built-in feishu cannot win the registration"; kept as-is in this fork) — **not** `feishu`.
+The plugin registers under **`feishu`** — the same name as the official `feishu` plugin — and thereby **overrides** its adapter at registration.
 
-However, **config reading accepts both names**: `config.py` tries `display.platforms.feishu` and `display.platforms.feishu-streaming` in turn, so:
+**Why not a separate name**: upstream used `feishu-streaming` (commit `eb186c1`, intended to stop the built-in one from winning the registration). That made Hermes connect **both platforms to the same Feishu app**, so whichever consumed a message first handled it — pure luck. Measured on one host:
 
-- **Your existing `platforms.feishu`, `display.platforms.feishu` and `platforms.feishu.extra.card` settings keep working** — no need to add a `feishu-streaming` section or change cron delivery targets
-- The upstream README's wording "replaces the `feishu` presentation adapter, no separate channel" is **imprecise** — the plugin registers an independent platform identity while staying backward compatible with the `feishu` config keys
+| Platform that handled it | Messages | Result |
+|---|---|---|
+| `feishu` (official adapter) | **1547** | plain messages, no card, no footer |
+| `feishu-streaming` (this plugin) | 12 | proper streaming card |
 
-This only matters when you are diagnosing the setup; it does not affect usage.
+Roughly **98% of replies lost their card and footer**, intermittently and irreproducibly — the real reason the plugin looked like it "worked only sometimes".
+
+**The fix**: register under the same name and let Hermes' last-writer-wins override the official adapter (`resolve_plugin_load_order` sorts by `requires_plugins`; this plugin loads after the official `feishu`, so it wins). Two log lines landing in the **same millisecond** are the first-hand evidence:
+
+```
+INFO hermes_lark_streaming.plugin: register(): platform='feishu' adapter=FeishuStreamingAdapter — same-name registration overrides the official feishu adapter
+INFO gateway.platform_registry: Platform 'feishu' re-registered (was plugin, now plugin)
+```
+
+**So you change no configuration**:
+
+- Keep configuring `platforms.feishu`, credentials and `platforms.feishu.extra.card` exactly as before
+- **The official `feishu` plugin must stay enabled** (this plugin reuses its adapter base class, credential loading and WS connection)
+- Cron delivery targets stay `feishu:<chat_id>` — **not** `feishu-streaming:`
+- Nothing to configure after installing
+
+> **Upgrading from an earlier version**: if you added a `platforms.feishu-streaming` section or set it `enabled: false` following the old docs, remove it — that platform name is no longer registered. Old session keys (`...:feishu-streaming:...`) are skipped by Hermes (`Skipping invalid routing entry` in the log); new messages use `feishu:` keys.
 
 ### What was fixed
 

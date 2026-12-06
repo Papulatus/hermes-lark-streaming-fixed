@@ -7,11 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.15.0+fixed] - 2026-12-06
+
+### 修复
+
+- **「插件时灵时不灵」的根因：平台名改为与官方 `feishu` 同名，注册时覆盖它的适配器。**
+
+  上游用独立平台名 `feishu-streaming`（commit `eb186c1`，本意是「避免内置 feishu 抢注册」），实际结果是 Hermes **同时连接两个平台**去消费同一个飞书 app 的消息——谁先抢到谁处理。同一台机器上的实测：
+
+  | 处理消息的平台 | 消息数 | 实际结果 |
+  |---|---|---|
+  | `feishu`（官方适配器） | **1547** | 普通消息，卡片与页脚全丢 |
+  | `feishu-streaming`（本插件） | 12 | 正常流式卡片 |
+
+  约 **98% 的回复没有卡片**，且时好时坏难以复现。这与「插件好像没生效」的现象完全吻合。
+
+  改为注册 `feishu` 后，`platform_registry` 的 last-writer-wins 覆盖官方适配器（`resolve_plugin_load_order` 按 `requires_plugins` 依赖排序，本插件排在官方 `feishu` 之后，因此是我们胜出）。注册日志与 `Platform 'feishu' re-registered` 出现在**同一毫秒**，即为覆盖生效的第一手证据。
+
+### 变更（破坏性）
+
+- 平台身份由 `feishu-streaming` 改为 `feishu`。**使用者无需改动任何配置**（仍只配 `platforms.feishu`），也**不再需要**按旧文档去关闭 `platforms.feishu`。
+- 若你为旧文档加过 `platforms.feishu-streaming` 段（或把它设成 `enabled: false`），请删除该段。
+- 旧会话键 `...:feishu-streaming:...` 失效（Hermes 会记录 `Skipping invalid routing entry` 并跳过），新消息使用 `feishu:` 键；旧飞书线程不续。
+- Cron 投递目标保持 `feishu:<chat_id>`，**不需要**改成 `feishu-streaming:<chat_id>`。
 
 ### 新增
 
-- **独立平台身份 `feishu-streaming`**：不再复用内置 `feishu` 平台注册，避免两者同时注册时内置适配器胜出、回答永远走原生消息（卡片只剩过程面板）。与 Aowen 版采用同样的平台隔离方式，但保留本插件的增量流式渲染。迁移需关闭 `platforms.feishu`、启用 `platforms.feishu-streaming`，并把 cron 投递目标改为 `feishu-streaming:<chat_id>`；会话键会变，旧线程不续。
+- 插件注册时输出一条 INFO 日志，记录平台名与适配器类名，作为「同名覆盖是否生效」的第一手排查证据。
 
 ## [0.14.2+fixed] - 2026-12-06
 

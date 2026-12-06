@@ -30,16 +30,34 @@ Hermes 飞书 / Lark CardKit 2.0 流式卡片插件。0.14.0 起通过 Hermes �
 | 插件 ID | `hermes-lark-streaming` | 相同（升级无需重装/重配） |
 | 配置项与卡片渲染 | — | 完全一致 |
 
-### 平台身份（容易看错的一点）
+### 平台身份：**刻意与官方 `feishu` 同名**
 
-插件在代码里注册的平台身份是**独立名字** `feishu-streaming`（上游 commit `eb186c1`「独立平台身份，避免内置 feishu 抢注册」引入，本分支原样保留），**不是** `feishu`。
+插件注册的平台名就是 **`feishu`**——刻意和官方 `feishu` 插件同名，注册时**覆盖**它的适配器。
 
-但**配置读取兼容两个名字**：`config.py` 读取 `display.platforms.feishu` 与 `display.platforms.feishu-streaming` 时会依次尝试，因此：
+**为什么要同名**：上游曾用独立名字 `feishu-streaming`（commit `eb186c1`，本意是「避免内置 feishu 抢注册」），但那样 Hermes 会**同时连接两个平台**，而两者消费的是同一个飞书 app 的消息——谁先抢到谁处理，完全看运气。同一台机器上的实测：
 
-- **你现有的 `platforms.feishu`、`display.platforms.feishu`、`platforms.feishu.extra.card` 配置全部照旧有效**，不必新增 `feishu-streaming` 段，也不必改 Cron 投递目标
-- 上游 README 里「替换 `feishu` 的展示适配器、不另建渠道」的说法**不够精确**——实际是注册了独立平台身份，同时向后兼容 `feishu` 配置键
+| 走哪个平台 | 消息数 | 实际结果 |
+|---|---|---|
+| `feishu`（官方适配器） | **1547** | 普通消息，卡片、页脚全丢 |
+| `feishu-streaming`（本插件） | 12 | 正常流式卡片 |
 
-这一点只影响你排查问题时的判断，不影响使用。
+也就是**约 98% 的回复丢掉了卡片和页脚**，而且时好时坏、很难复现——这正是「插件好像时灵时不灵」的根因。
+
+**怎么修好的**：注册同名平台，靠 Hermes 的 last-writer-wins 覆盖官方适配器（`resolve_plugin_load_order` 按 `requires_plugins` 依赖排序，本插件排在官方 `feishu` 之后，所以是我们胜出）。日志里两行**同一毫秒**出现，是覆盖生效的第一手证据：
+
+```
+INFO hermes_lark_streaming.plugin: register(): platform='feishu' adapter=FeishuStreamingAdapter — same-name registration overrides the official feishu adapter
+INFO gateway.platform_registry: Platform 'feishu' re-registered (was plugin, now plugin)
+```
+
+**因此你不需要改任何配置**：
+
+- 只配 `platforms.feishu`、凭据、`platforms.feishu.extra.card` —— 全部照旧有效
+- **官方 `feishu` 插件必须保持启用**（本插件复用它的适配器基类、凭据加载与 WS 连接）
+- Cron 投递目标仍是 `feishu:<chat_id>`，**不必**改成 `feishu-streaming:`
+- 装完即用，没有额外配置步骤
+
+> **从更早版本升级**：如果你的配置里为旧文档加过 `platforms.feishu-streaming` 段或把它设成 `enabled: false`，请删掉——该平台名已不再注册。旧会话键 `...:feishu-streaming:...` 会被 Hermes 跳过（日志里是 `Skipping invalid routing entry`），新消息走 `feishu:` 键。
 
 ### 修了什么
 
