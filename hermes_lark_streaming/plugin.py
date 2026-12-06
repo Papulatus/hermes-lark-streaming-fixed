@@ -8,6 +8,66 @@ from typing import Any
 
 from .config import PLATFORM
 
+_LOGGER = logging.getLogger(__name__)
+
+# 官方 Feishu 适配器模块（它的导入链里有 lark_oapi）。
+# 刻意延迟到首次真正需要时才 import —— 原因见 _load_builtin()。
+_BUILTIN: Any = None
+
+
+def _load_builtin() -> Any:
+    """按需加载官方 Feishu 适配器模块并缓存。
+
+    Hermes 给每个插件的 ``import + register()`` 只有 ``plugins.load_timeout_seconds``
+    的预算（默认 10s）。官方 feishu 插件是 bundled 来源、适配器惰性加载，不占这份预算；
+    本插件是 git 来源，全部代码都在预算内跑。而 ``lark_oapi`` 在 Windows 上首次 import
+    就要 10-14 秒（10728 个 .py 文件逐个过 Defender 实时扫描），于是插件加载必然超时。
+
+    超时的后果不是"慢"，而是**静默失效**：Hermes 会把随后的 register_platform() 与所有
+    register_hook() 当作无效调用丢弃，日志只留一行
+    ``called register_platform() after its load timed out; ignored``，
+    平台照旧由官方适配器接管 —— 看起来插件已启用，实际一条消息都不走卡片。
+
+    所以 register() 只登记工厂与包装函数，真正的 import 推迟到首次校验/连接时发生，
+    那时已经不在加载超时窗口内。
+    """
+    global _BUILTIN
+    if _BUILTIN is None:
+        try:
+            # Hermes >= 0.23.6：飞书移出内核，按插件导入。
+            from hermes_plugins.feishu import adapter as builtin
+        except ImportError:  # Hermes < 0.23.6：仍在内核里。
+            from plugins.platforms.feishu import adapter as builtin
+        _BUILTIN = builtin
+    return _BUILTIN
+
+
+def _make_adapter(config: Any) -> Any:
+    """adapter_factory：首次建连时才导入适配器类（它同样会拉起 lark_oapi）。"""
+    from .adapter import FeishuStreamingAdapter
+
+    return FeishuStreamingAdapter(config)
+
+
+def _deps_present() -> bool:
+    """check_fn：官方插件报告的依赖探测（惰性）。"""
+    return bool(_load_builtin().feishu_deps_present())
+
+
+def _ensure_deps() -> bool:
+    """ensure_deps_fn：按需安装依赖（惰性）。"""
+    return bool(_load_builtin().check_feishu_requirements())
+
+
+def _setup(*args: Any, **kwargs: Any) -> Any:
+    """setup_fn：交互式配置（惰性）。"""
+    return _load_builtin().interactive_setup(*args, **kwargs)
+
+
+def _apply_yaml(config: Any) -> Any:
+    """apply_yaml_config_fn（惰性）。"""
+    return _load_builtin()._apply_yaml_config(config)
+
 
 def check_host() -> None:
     from hermes_cli import plugins
@@ -33,13 +93,7 @@ def check_host() -> None:
 
 def register(ctx: Any) -> None:
     check_host()
-    try:
-        # Hermes >= 0.23.6: Feishu moved out of core and is imported as a plugin.
-        from hermes_plugins.feishu import adapter as builtin
-    except ImportError:  # Hermes < 0.23.6: core still ships it.
-        from plugins.platforms.feishu import adapter as builtin
 
-    from .adapter import FeishuStreamingAdapter
     from .hooks import (
         observe_end,
         observe_reasoning,
@@ -51,30 +105,30 @@ def register(ctx: Any) -> None:
     from .sender import standalone_send
 
     def configured(config: Any) -> bool:
-        settings = builtin.FeishuAdapter._load_settings(config.extra or {})
+        settings = _load_builtin().FeishuAdapter._load_settings(config.extra or {})
         return bool(settings.app_id and settings.app_secret)
 
     # 证据日志：同名注册靠 last-writer-wins，是否真的覆盖了官方适配器，
     # 只能从 agent.log 的这行确认。别删——排查"消息没走卡片"时它是第一手证据。
-    logging.getLogger(__name__).info(
-        "register(): platform=%r adapter=%s — same-name registration overrides the official "
-        "feishu adapter (our plugin loads after 'feishu', so we win)",
+    # 注意别在这里碰 FeishuStreamingAdapter.__name__，那会把 lark_oapi 拉进加载窗口。
+    _LOGGER.info(
+        "register(): platform=%r adapter=FeishuStreamingAdapter — same-name registration overrides the "
+        "official feishu adapter (our plugin loads after 'feishu', so we win)",
         PLATFORM,
-        FeishuStreamingAdapter.__name__,
     )
     ctx.register_platform(
         name=PLATFORM,
         label="Feishu / Lark Streaming Cards",
-        adapter_factory=FeishuStreamingAdapter,
-        check_fn=builtin.feishu_deps_present,
-        ensure_deps_fn=builtin.check_feishu_requirements,
+        adapter_factory=_make_adapter,
+        check_fn=_deps_present,
+        ensure_deps_fn=_ensure_deps,
         validate_config=configured,
         is_connected=configured,
         required_env=["FEISHU_APP_ID", "FEISHU_APP_SECRET"],
         allowed_users_env="FEISHU_ALLOWED_USERS",
         allow_all_env="FEISHU_ALLOW_ALL_USERS",
-        setup_fn=builtin.interactive_setup,
-        apply_yaml_config_fn=builtin._apply_yaml_config,
+        setup_fn=_setup,
+        apply_yaml_config_fn=_apply_yaml,
         cron_deliver_env_var="FEISHU_HOME_CHANNEL",
         standalone_sender_fn=standalone_send,
         max_message_length=8000,
