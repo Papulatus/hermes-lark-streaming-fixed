@@ -30,9 +30,42 @@ def check_host() -> None:
         raise RuntimeError("Hermes native platform/stream hooks unavailable; Hermes >= 0.22.0 required")
 
 
+def _load_builtin_feishu() -> tuple[Any, Any]:
+    """Locate the official Feishu platform and return ``(adapter_module, platform_kwargs_fn)``.
+
+    Hermes 0.23.6 moved Feishu out of core into the ``feishu`` plugin, which the loader
+    imports as ``hermes_plugins.feishu``. Two things changed for us:
+
+    * the old module path ``plugins.platforms.feishu`` is gone, so importing it raised
+      ``ModuleNotFoundError: No module named 'plugins.platforms.feishu'`` and the plugin
+      silently failed to load;
+    * the old ``adapter.register(ctx)`` hook that let a caller inject its own
+      ``register_platform`` is gone too — registration now lives in ``register.register()``
+      and builds its payload via ``platform_kwargs()``.
+
+    Older Hermes still ships Feishu in core, so keep that path working: return
+    ``platform_kwargs_fn=None`` there and let the caller use the injected-register flow.
+    """
+    try:
+        from hermes_plugins.feishu import adapter as builtin_adapter
+
+        try:
+            from hermes_plugins.feishu.register import platform_kwargs
+
+            return builtin_adapter, platform_kwargs
+        except ImportError:
+            # New module layout but no platform_kwargs(): fall back to the old
+            # injected-register flow if the adapter still offers one.
+            return builtin_adapter, None
+    except ImportError:
+        from plugins.platforms.feishu import adapter as builtin_adapter
+
+        return builtin_adapter, None
+
+
 def register(ctx: Any) -> None:
     check_host()
-    from plugins.platforms.feishu import adapter as builtin
+    builtin, platform_kwargs_fn = _load_builtin_feishu()
 
     from .adapter import FeishuStreamingAdapter
     from .hooks import (
@@ -45,15 +78,29 @@ def register(ctx: Any) -> None:
     )
     from .sender import standalone_send
 
-    def register_adapter(**entry: Any) -> None:
-        # Reuse the current built-in registration, including setup, env bridging,
-        # target validation and authorization. Only presentation and offline send differ.
-        entry.update(name=PLATFORM, adapter_factory=FeishuStreamingAdapter, standalone_sender_fn=standalone_send)
-        ctx.register_platform(**entry)
+    if platform_kwargs_fn is not None:
+        # Hermes >= 0.23.6: Feishu moved out of core into the official plugin,
+        # which now exposes its registration payload through
+        # ``register.platform_kwargs()``. Reuse every field it computes (setup,
+        # deps check, env bridging, target validation, cron env var) and swap
+        # only the two we exist to replace: presentation and offline send.
+        kwargs = dict(platform_kwargs_fn())
+        kwargs["name"] = PLATFORM
+        kwargs["adapter_factory"] = FeishuStreamingAdapter
+        kwargs["standalone_sender_fn"] = standalone_send
+        ctx.register_platform(**kwargs)
+    else:
+        # Hermes < 0.23.6: core still shipped Feishu, and the built-in
+        # ``register()`` accepted an injected ``register_platform``.
+        def register_adapter(**entry: Any) -> None:
+            entry.update(name=PLATFORM, adapter_factory=FeishuStreamingAdapter,
+                         standalone_sender_fn=standalone_send)
+            ctx.register_platform(**entry)
 
-    from types import SimpleNamespace
+        from types import SimpleNamespace
 
-    builtin.register(SimpleNamespace(register_platform=register_adapter))
+        builtin.register(SimpleNamespace(register_platform=register_adapter))
+
     for name, callback in (
         ("on_stream_start", observe_start),
         ("on_stream_delta", observe_reasoning),
