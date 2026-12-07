@@ -169,10 +169,20 @@ class FeishuStreamingAdapter(builtin.FeishuAdapter):
         content: str,
         metadata: dict | None = None,
     ) -> SendResult:
-        # 状态通报（心跳 "⏳ Working — N min"、进度）也走本插件的渲染，
-        # 不要直接 super().send —— 那会把它变成官方纯文本，在 goal / 长任务里
-        # 尤其显眼，用户会以为插件没生效（实测 mini-wiki 的 text 消息中就有它）。
-        # 仍保留明确投递目标：状态通报不更新无法可靠关联的卡片。
+        """状态通报优先并入当前轮次的思考面板，没有可关联卡片时才另发卡片。
+
+        心跳（``⏳ Working — N min``）与 Provider 重试提示都属于"这一轮正在发生的事"，
+        挂在思考面板里才对——此前它们要么走官方纯文本、要么（0.15.3 起）各自独立成一张
+        卡片，两种都"溢出"在思考面板外面，用户会以为思考内容漏了。
+
+        没有 ``HERMES_SESSION_MESSAGE_ID``（goal 自动继续、后台轮次）时无处可并，
+        退回静态卡片，至少保持与插件其余输出一致的渲染。
+        """
+        source_id = get_session_env("HERMES_SESSION_MESSAGE_ID")
+        if source_id and content.strip():
+            message_id = await self.cards.interim(source_id, content)
+            if message_id:
+                return SendResult(success=True, message_id=message_id)
         return await self.send(chat_id, content, metadata=metadata)
 
     async def interrupt_session_activity(

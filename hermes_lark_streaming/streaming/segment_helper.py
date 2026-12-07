@@ -10,6 +10,7 @@ from ..cardkit.builder import (
     _build_tool_panel,
     _format_elapsed,
     _streaming_element,
+    panel_header_icon,
 )
 from ..cardkit.i18n import _T, _i18n
 from .segments import Segment, SegmentType
@@ -110,6 +111,10 @@ def build_reasoning_finalized_action(seg: Segment) -> dict[str, Any]:
         "params": {
             "element_id": seg.el_id,
             "partial_element": {
+                # partial update 的 header 是**整段替换**：只传 title 会把收起箭头
+                # （icon / icon_position / icon_expanded_angle）一并抹掉。实测表现是
+                # "流式期间思考面板右边没有收起图标，说完了才出现"——因为完成态走的是
+                # 全量重建，图标那时才回来。所以这里必须把整个 header 补齐。
                 "header": {
                     "title": {
                         "tag": "plain_text",
@@ -118,6 +123,10 @@ def build_reasoning_finalized_action(seg: Segment) -> dict[str, Any]:
                         "text_color": "grey",
                         "text_size": "notation",
                     },
+                    "vertical_align": "center",
+                    "icon": panel_header_icon(),
+                    "icon_position": "right",
+                    "icon_expanded_angle": -180,
                 },
             },
         },

@@ -21,6 +21,21 @@ _LOADING_ELEMENT_ID = "loading_icon"
 _LOADING_IMG_KEY = "img_v3_02vb_496bec09-4b43-4773-ad6b-0cdd103cd2bg"
 
 
+def panel_header_icon() -> dict:
+    """折叠面板 header 的展开/收起箭头。
+
+    单独抽出来是为了让**局部更新**也能带上它：partial update 的 ``header`` 是整段替换，
+    只传 ``title`` 会把 icon / icon_position / icon_expanded_angle 一起抹掉——
+    表现就是流式期间面板右边没有那个收起箭头，直到完成态全量重建才回来。
+    """
+    return {
+        "tag": "standard_icon",
+        "token": "down-small-ccm_outlined",
+        "size": "16px 16px",
+        "color": "grey",
+    }
+
+
 def _collapsible_panel(
     *,
     expanded: bool,
@@ -29,20 +44,13 @@ def _collapsible_panel(
     vertical_spacing: str = "4px",
     icon_position: str = "right",
 ) -> dict:
-    icon_el = {
-        "tag": "standard_icon",
-        "token": "down-small-ccm_outlined",
-        "size": "16px 16px",
-    }
-    if icon_position == "right":
-        icon_el["color"] = "grey"
     return {
         "tag": "collapsible_panel",
         "expanded": expanded,
         "header": {
             "title": title_el,
             "vertical_align": "center",
-            "icon": icon_el,
+            "icon": panel_header_icon(),
             "icon_position": icon_position,
             "icon_expanded_angle": -180,
         },

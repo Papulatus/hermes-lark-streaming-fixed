@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hermes_lark_streaming.streaming.segment_helper import (
+    build_reasoning_finalized_action,
     build_panel_collapse_action,
     ELEMENT_THRESHOLD,
     FOOTER_RESERVE,
@@ -87,3 +88,22 @@ def test_build_panel_collapse_action_only_carries_expanded():
     assert action["action"] == "partial_update_element"
     assert action["params"]["element_id"] == "reasoning_0_panel"
     assert action["params"]["partial_element"] == {"expanded": False}
+
+
+def test_reasoning_finalized_action_keeps_the_collapse_icon():
+    """终结耗时的那次局部更新必须带上完整 header，否则收起箭头会消失.
+
+    partial update 的 header 是整段替换：只传 title 会把 icon / icon_position /
+    icon_expanded_angle 一起抹掉。实测表现是"流式期间思考面板右边没有收起图标，
+    说完了才出现"（完成态走全量重建，图标那时才回来）。
+    """
+    seg = Segment(SegmentType.REASONING, "reasoning_0_panel")
+    seg.elapsed_ms = 3000.0
+
+    action = build_reasoning_finalized_action(seg)
+    header = action["params"]["partial_element"]["header"]
+
+    assert header["icon"]["token"], "图标不能丢"
+    assert header["icon_position"] == "right"
+    assert header["icon_expanded_angle"] == -180
+    assert "title" in header

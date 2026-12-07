@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.6+fixed] - 2026-12-07
+
+### 修复
+
+- **思考面板的收起箭头不再在流式期间消失。**
+
+  `build_reasoning_finalized_action` 用 `partial_update_element` 更新面板 header 的耗时文案，但 `partial_element.header` 是**整段替换**——只传 `title` 会把 `icon` / `icon_position` / `icon_expanded_angle` 一并抹掉。表现是"回答还没结束的时候，思考卡片右边没有收起图标，说完了才出现"（完成态走全量重建，图标那时才回来）。
+
+  实测从卡片实体读出：`💭 Thought for 3.0s` 面板 `icon=NO`，而同卡的 `🛠️ Tool use` 面板 `icon=yes`——因为工具面板没走这条局部更新。
+
+  现在把箭头抽成 `builder.panel_header_icon()`，局部更新时连同 `vertical_align` / `icon_position` / `icon_expanded_angle` 一起补齐；`_collapsible_panel` 也复用同一个函数，避免两处定义再次漂移。
+
+- **状态通报（心跳、Provider 重试提示）并入当前轮次的思考面板。**
+
+  `⏳ Working — N min`、`⏳ Provider temporarily unavailable — retrying in 17s` 这类"这一轮正在发生的事"此前要么走官方纯文本、要么（0.15.3 起）各自独立成一张卡片，两种都在思考面板**外面**，看着像思考内容漏了。现在 `send_or_update_status` 在能关联到当前轮次时走 `cards.interim()` 并入思考面板；只有 goal 自动继续、后台轮次这类没有入站消息的情况才退回静态卡片。
+
 ## [0.15.5+fixed] - 2026-12-07
 
 ### 修复

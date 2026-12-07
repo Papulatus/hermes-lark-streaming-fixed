@@ -105,3 +105,33 @@ async def test_empty_content_still_goes_to_the_plain_path(adapter):
 
     assert isinstance(result, SendResult)
     adapter.cards._client.send_card_to_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_status_update_merges_into_the_thinking_panel(adapter, monkeypatch):
+    """有可关联轮次时，状态心跳并入思考面板，而不是另发一张卡片.
+
+    实测现象：心跳与 Provider 重试提示各自独立成卡，"溢出"在思考面板外面，
+    看起来像思考内容漏了。
+    """
+    monkeypatch.setattr("hermes_lark_streaming.adapter.get_session_env", lambda _k: "om_source")
+    adapter.cards.interim = AsyncMock(return_value="om_card")
+
+    result = await adapter.send_or_update_status("oc_chat", "heartbeat", "⏳ Working — 6 min")
+
+    assert result.success, result
+    adapter.cards.interim.assert_awaited_once()
+    adapter.cards._client.send_card_to_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_status_update_falls_back_to_a_card_without_a_turn(adapter, monkeypatch):
+    """没有可关联轮次（goal/后台）时退回静态卡片，而不是官方纯文本."""
+    monkeypatch.setattr("hermes_lark_streaming.adapter.get_session_env", lambda _k: "")
+    adapter.cards.interim = AsyncMock(return_value=None)
+
+    result = await adapter.send_or_update_status("oc_chat", "heartbeat", "⏳ Working — 6 min")
+
+    assert result.success, result
+    adapter.cards.interim.assert_not_awaited()
+    adapter.cards._client.send_card_to_chat.assert_awaited_once()
