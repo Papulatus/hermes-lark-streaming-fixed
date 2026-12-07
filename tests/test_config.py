@@ -187,6 +187,29 @@ class TestShowReasoning:
         cfg = self._make_reasoning_config({"card": {"enabled": True}})
         assert cfg.show_reasoning is False
 
+    def test_card_scope_true_beats_display_false(self) -> None:
+        """extra.card.show_reasoning 优先于 display.*.
+
+        实测踩坑：extra.card 设 true、display.show_reasoning 留 false 时，
+        工具面板照常出现、思考面板一个都没有，被误判成"插件坏了"。
+        开关就在卡片配置段里，用户自然会配在那里，所以它应当生效。
+        """
+        cfg = Config(extra={"card": {"show_reasoning": True}})
+        cfg._reload = lambda: {"display": {"show_reasoning": False}}  # type: ignore[assignment]
+        assert cfg.show_reasoning is True
+
+    def test_card_scope_false_beats_display_true(self) -> None:
+        """反向同样成立：卡片段显式关掉就以它为准."""
+        cfg = Config(extra={"card": {"show_reasoning": False}})
+        cfg._reload = lambda: {"display": {"show_reasoning": True}}  # type: ignore[assignment]
+        assert cfg.show_reasoning is False
+
+    def test_card_scope_absent_falls_back_to_display(self) -> None:
+        """卡片段没写这个键时，仍按原来的 display.* 顺序回退."""
+        cfg = Config(extra={"card": {"footer": {"fields": ["model"]}}})
+        cfg._reload = lambda: {"display": {"show_reasoning": True}}  # type: ignore[assignment]
+        assert cfg.show_reasoning is True
+
 
 class TestShowToolUse:
     def _make_config(self, raw: dict[str, Any]) -> Config:

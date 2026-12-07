@@ -69,10 +69,24 @@ class Config:
 
     @property
     def show_reasoning(self) -> bool:
-        """是否展示推理过程（display.platforms.feishu.show_reasoning → display.show_reasoning）.
+        """是否展示推理过程.
+
+        读取顺序（先命中先用）:
+
+        1. ``platforms.<id>.extra.card.show_reasoning`` —— 与 ``footer`` 同段的卡片开关
+        2. ``display.platforms.<id>.show_reasoning`` —— Hermes 的平台级开关
+        3. ``display.show_reasoning`` —— Hermes 的全局开关
+
+        ``extra.card`` 排在最前：它就在卡片配置段里，用户自然会配在那里。
+        而 ``display.*`` 是 Hermes 自己的显示配置，两者同名不同位——实测有人把
+        ``extra.card.show_reasoning`` 设成 true、``display.show_reasoning`` 留着 false，
+        结果「工具面板在、思考面板全不见」，还被当成插件坏了。
 
         每次都从磁盘重读，因为 /reasoning 命令会在运行时修改配置文件.
         """
+        card = self._card_options()
+        if "show_reasoning" in card:
+            return bool(card["show_reasoning"])
         display = self._reload().get("display")
         if not isinstance(display, dict):
             return False

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.4+fixed] - 2026-12-07
+
+### 修复
+
+- **`show_reasoning` 配在 `extra.card` 里现在也能生效。**
+
+  插件此前只读 Hermes 的 `display.show_reasoning` / `display.platforms.<id>.show_reasoning`，而开关在语义上属于卡片，用户自然会写进卡片段：
+
+  ```yaml
+  platforms:
+    feishu:
+      extra:
+        card:
+          show_reasoning: true      # ← 此前被忽略
+  display:
+    show_reasoning: false           # ← 此前只有这个生效
+  ```
+
+  结果就是「工具面板照常出现、思考面板一个都没有」——`show_tool_use` 与 `show_reasoning` 是两个独立开关，前者没配自然照常。表现上像插件坏了，实际上只是开关放错了命名空间。
+
+  现在读取顺序为：`extra.card.show_reasoning` → `display.platforms.<id>.show_reasoning` → `display.show_reasoning`。卡片段排在最前，因为它就在卡片配置里，离用户最近。
+
+### 说明
+
+- 未配置 `extra.card.show_reasoning` 时行为完全不变，原有 `display.*` 配置照旧生效。
+
 ## [0.15.3+fixed] - 2026-12-07
 
 ### 修复
