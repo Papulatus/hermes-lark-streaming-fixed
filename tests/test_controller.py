@@ -444,3 +444,52 @@ async def test_collapse_previous_panel_can_be_disabled(tmp_path):
     assert len(panels) >= 2, panels
     assert _collapse_actions(controller) == []
     await controller.close()
+
+
+def test_compact_tool_steps_drops_only_the_expansion():
+    """补压只丢展开明细，步骤名/状态/耗时都留着.
+
+    完成态元素超限时靠它给页脚腾预算。丢错东西（比如整个步骤）会让面板变得
+    没有信息量，而丢页脚则丢掉本插件存在的理由。
+    """
+    from hermes_lark_streaming.streaming.controller import _compact_tool_steps
+
+    steps = [
+        {
+            "name": "terminal", "title": "terminal (0.06s)", "status": "ok",
+            "detail": "command: ls -la /very/long/path", "output": "x" * 200, "error": "",
+            "icon": "setting-inter_outlined", "elapsed_ms": 60.0,
+            "result_block": {"tag": "div", "elements": [{"tag": "markdown", "content": "x" * 200}]},
+            "error_block": None,
+        },
+    ]
+    slim = _compact_tool_steps(steps)
+
+    assert len(slim) == 1, "步骤本身要保留"
+    assert "detail" not in slim[0] and "result_block" not in slim[0] and "error_block" not in slim[0]
+    for keep in ("name", "title", "status", "elapsed_ms"):
+        assert slim[0][keep] == steps[0][keep], keep
+
+
+@pytest.mark.asyncio
+async def test_complete_card_retries_instead_of_giving_up_on_oversize(controller):
+    """完成态元素超限时会降级重试，而不是试 3 次就放弃（放弃 = 页脚消失）.
+
+    实测故障：mini-wiki 的 goal 卡片出现 "CardKit complete failed after 3 attempts:
+    code=300305"，卡片停在流式态、页脚凭空不见。流式阶段写满有换卡兜底，
+    完成态此前没有——而完成态是**唯一**渲染页脚的一步。
+    """
+    from hermes_lark_streaming.feishu import FeishuAPIError
+
+    await controller.frame("t", "chat", "", reply_to="in", source_id="in")
+    await controller.observe("in", "tool_start", {"tool_name": "terminal", "tool_call_id": "one"})
+    await controller.observe("in", "tool_end", {"tool_name": "terminal", "tool_call_id": "one", "status": "ok"})
+
+    oversize = FeishuAPIError("ErrMsg: card over max size", code=300305)
+    controller._client.cardkit_update.side_effect = [oversize, None, None, None]
+
+    await controller.frame("t", "chat", "done", reply_to="in", source_id="in", finalize=True)
+
+    # 关键：超限之后必须还有第二次尝试；此前实现是 3 次都撞同一个超限然后放弃
+    assert controller._client.cardkit_update.call_count >= 2
+    assert controller._client.cardkit_update.call_count > 1

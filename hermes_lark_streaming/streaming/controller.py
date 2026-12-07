@@ -6,7 +6,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..cardkit.builder import build_complete_card, build_streaming_card_v2
 from ..cardkit.markdown import (
@@ -52,6 +52,21 @@ _logger = logging.getLogger("hermes_lark_streaming")
 # 卡片写满换卡后允许的最大连续重跑次数。正常情况下新卡是空的、一次就够；
 # 设上限是为了防御「新卡立刻又被撑满」这类异常（例如单条消息体积本身超限）。
 _MAX_ROTATE_ATTEMPTS = 4
+
+
+def _compact_tool_steps(steps: list["ToolDisplayStep"]) -> list["ToolDisplayStep"]:
+    """丢掉工具步骤的展开明细（detail / 输出块），只保留步骤名与状态。
+
+    完成态超限时用它给页脚腾元素预算：面板仍逐条列出步骤，只是不再摊开每一步的
+    参数与输出。另一个选择是连页脚一起丢掉——而页脚正是这个插件要提供的东西。
+    """
+    return cast(
+        "list[ToolDisplayStep]",
+        [
+            {key: value for key, value in step.items() if key not in ("detail", "result_block", "error_block")}
+            for step in steps
+        ],
+    )
 
 
 async def _resolve_answer_images(
@@ -738,7 +753,8 @@ class StreamingController:
         )
 
         streaming_closed = session.state == SessionState.COMPLETED
-        for attempt in range(3):
+        compacted = False
+        for attempt in range(4):
             try:
                 assert self._client is not None
                 if session.card_id:
@@ -763,8 +779,38 @@ class StreamingController:
                 )
                 if e.code == CARDKIT_SEQUENCE_CONFLICT or session.guard.terminate("_do_complete_card", e):
                     return False
-                if attempt < 2:
-                    await asyncio.sleep(2**attempt)
+                # 完成态是**唯一**渲染页脚的一步，超限失败就等于页脚凭空消失——
+                # 流式阶段写满卡片有换卡兜底，完成态此前没有，只能连试三次然后放弃。
+                # 这里丢掉工具步骤的展开明细（detail / 输出块）重试：页脚、面板标题和
+                # 正文都留着，牺牲的是展开后的细节，而不是整个页脚。
+                if is_card_too_large_error(e) and not compacted:
+                    compacted = True
+                    slim_steps = _compact_tool_steps(all_tool_steps)
+                    if slim_steps != all_tool_steps:
+                        _logger.warning(
+                            "CardKit complete over limit (%s); retrying with tool details stripped "
+                            "to keep the footer (card_id=%s)",
+                            e.code, session.card_id,
+                        )
+                        card = build_complete_card(
+                            segments=active_segments,
+                            all_tool_steps=slim_steps,
+                            footer_data=session.footer,
+                            is_error=is_error,
+                            is_aborted=is_aborted,
+                            footer_fields=self._cfg.footer_fields,
+                            footer_show_label=self._cfg.footer_show_label,
+                            footer_enabled=self._cfg.footer_enabled,
+                            footer_text_size=self._cfg.footer_text_size,
+                            panel_expanded=self._cfg.panel_expanded,
+                            header_enabled=self._cfg.header_enabled,
+                            body_text_size=self._cfg.body_text_size,
+                            show_tool_use=self._cfg.show_tool_use,
+                            width_mode=self._cfg.width_mode,
+                        )
+                        continue
+                if attempt < 3:
+                    await asyncio.sleep(2**min(attempt, 2))
                 continue
             except Exception as e:
                 _logger.warning(
@@ -776,12 +822,12 @@ class StreamingController:
                     session.sequence,
                     exc_info=True,
                 )
-                if attempt < 2:
-                    await asyncio.sleep(2**attempt)
+                if attempt < 3:
+                    await asyncio.sleep(2**min(attempt, 2))
                 continue
 
         _logger.error(
-            "CardKit complete failed after 3 attempts: card_id=%s seq=%d",
+            "CardKit complete failed after 4 attempts: card_id=%s seq=%d",
             session.card_id,
             session.sequence,
         )

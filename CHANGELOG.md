@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.5+fixed] - 2026-12-07
+
+### 修复
+
+- **完成态元素超限不再直接放弃——那是页脚消失的原因。**
+
+  完成态（`_do_complete_card`）是**唯一**渲染页脚的一步：它把流式卡片全量重建成最终形态，页脚就在这次重建里加上。而卡片写满的兜底（`_rotate_oversize_card` / 拆卡）只挂在流式阶段的 `_do_flush` 上，完成态此前**没有**任何超限处理——撞上飞书的元素上限就只能连试三次然后 `mark_failed`，卡片停在流式态，页脚凭空不见。
+
+  实测 mini-wiki 的 goal 卡片：
+
+  ```
+  CardKit complete attempt 0 failed: code=300305   # 300305 = 元素总数超限
+  CardKit complete attempt 1 failed: code=300305
+  CardKit complete attempt 2 failed: code=300305
+  ERROR CardKit complete failed after 3 attempts: card_id=7716438375381863367 seq=107
+  ```
+
+  **改动**：完成态撞上超限时，丢掉工具步骤的展开明细（`detail` / `result_block` / `error_block`）后重试——面板仍逐条列出步骤名、状态与耗时，页脚、面板标题和正文全部保留，牺牲的只是展开后的细节。重试上限从 3 提到 4，退避封顶在 4 秒。
+
+### 说明
+
+- 与 0.14.2 的关系：那版让**流式阶段**的写满能换卡续写，这版补上**完成态**这一段。
+
 ## [0.15.4+fixed] - 2026-12-07
 
 ### 修复
