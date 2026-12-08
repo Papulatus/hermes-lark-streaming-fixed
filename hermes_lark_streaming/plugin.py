@@ -134,10 +134,16 @@ def register(ctx: Any) -> None:
         max_message_length=8000,
         emoji="🪽",
     )
+    # Hermes 1.0 把「工具开始」从 `pre_tool_call` 里拆了出来：`pre_tool_call` 退回成策略门
+    # （只在审批/守卫环节触发），普通工具调用改由新增的 `on_tool_start` 通知，且它是 fail-open
+    # 观察者（`tools/calls.py::_emit_on_tool_start_hook`）。只订阅旧名会让工具面板彻底收不到事件——
+    # 实测 1.0 上一整轮工具调用产生 0 个 tool 面板，用户看到的就是「工具和思考没被收进面板」。
+    # 两个都订阅：旧名兼容 0.23.x，新名覆盖 1.0+，注册不存在的钩子是无害的空操作。
     for name, callback in (
         ("on_stream_start", observe_start),
         ("on_stream_delta", observe_reasoning),
-        ("pre_tool_call", observe_tool_start),
+        ("on_tool_start", observe_tool_start),   # Hermes >= 1.0
+        ("pre_tool_call", observe_tool_start),   # Hermes <= 0.23.x
         ("post_tool_call", observe_tool_end),
         ("post_api_request", observe_usage),
         ("on_session_end", observe_end),

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.1] - 2026-12-09
+
+补上 1.0.0 漏掉的工具面板修复。
+
+### 修复
+
+- **`on_tool_start` 订阅真正落地。** 1.0.0 的 CHANGELOG 写了对齐 Hermes 1.0 的 `on_tool_start`，
+  但那次改动只落在部署目录、没进仓库，发出去的包里仍然只有旧名 `pre_tool_call`——1.0 上
+  `pre_tool_call` 只作审批策略门，普通工具调用不再触发，所以**工具面板依旧一整个不出现**
+  （实测一整轮工具调用 0 个 tool 事件）。本版把订阅补进仓库源码并加了断言，避免再出现
+  "改了部署副本、忘了提交源码"这类脱节。
+
 ## [1.0.0] - 2026-12-09
 
 对齐 Hermes 1.0.0。**版本号规则从此镜像 Hermes**：`1.0.x` = 兼容 Hermes 1.0.0 的修复序列，
