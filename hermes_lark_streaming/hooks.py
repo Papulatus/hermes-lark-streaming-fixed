@@ -21,6 +21,12 @@ def _dispatch(kind: str, payload: dict[str, Any]) -> None:
     # 入站 ID 由官方 contextvars 随观察事件传递，不使用模型 turn_id 匹配 Gateway UUID
     source_id = get_session_env("HERMES_SESSION_MESSAGE_ID")
     if not source_id:
+        # goal 自动继续、后台轮次、计划任务没有入站消息，所以取不到 message id。
+        # 但 adapter.send_stream_frame 建卡时用的是 `message_id or reply_to or turn_id`——
+        # 这里必须用同一套兜底，否则会出现"卡片建得出来、answer 也在流，工具/思考面板
+        # 却永远填不进去"：实测 mini-wiki 的 goal 轮次整轮工具调用，卡片停在 seq=4。
+        source_id = str(payload.get("turn_id") or "")
+    if not source_id:
         return
     home = get_hermes_home().resolve()
     for adapter in list(ACTIVE):

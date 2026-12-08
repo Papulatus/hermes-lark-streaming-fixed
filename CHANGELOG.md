@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.7+fixed] - 2026-12-08
+
+### 修复
+
+- **没有入站消息的轮次（goal 自动继续、后台任务、计划任务）现在也能显示工具与思考面板。**
+
+  `hooks._dispatch` 取不到 `HERMES_SESSION_MESSAGE_ID` 就直接返回，而 `adapter.send_stream_frame` 建卡时用的是 `message_id or reply_to or turn_id` 兜底。两条路径的识别口径不一致，结果是：**卡片建得出来、answer 也照常流，但工具/思考面板永远填不进去**。
+
+  实测 mini-wiki 的 goal 轮次，整轮 `read_file` / `search_files` / `execute_code` / `write_file` / `terminal` 调用过后，卡片停在 `seq=4`：
+
+  ```
+  13:31:00  CardKit card created: card_id=771680149291
+  13:31:19  batch update seq=2 elements=1
+  13:31:19  stream element seq=3 type=answer len=110
+  13:33:23  stream element seq=4 type=answer len=226     ← 之后再无更新
+  ```
+
+  同一时段本机 default（正常轮次）的 seq 已到 36。用户看到的就是"只显示了卡片，其他东西都没有显示"。
+
+  **改动**：hook 用与建卡相同的兜底（`payload["turn_id"]`）。若连它也取不到仍会放弃——宁可少画面板，也不能猜错回合把内容写进别人的卡片。
+
+- `controller.observe` 在定位不到回合时记录一行诊断，把待匹配的 source_id 与现存回合的 source_id 一并打出来。这类"卡片在、面板全无"的故障此前没有任何日志线索。
+
 ## [0.15.6+fixed] - 2026-12-07
 
 ### 修复

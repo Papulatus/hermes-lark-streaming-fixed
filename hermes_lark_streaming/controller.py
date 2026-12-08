@@ -200,6 +200,16 @@ class StreamCardController(StreamingController):
                 return
         matches = self.find_source(source_id)
         if len(matches) != 1:
+            # 定位失败时留痕。goal / 后台轮次的 source_id 来自 `turn_id` 兜底（hooks.py），
+            # 若它与建卡时用的值不一致，现象就是"卡片在、面板全无"——没有这行只能干瞪眼。
+            # turns 里的实际 source_id 一并打出来做对照。
+            if not matches:
+                _logger.info(
+                    "CardKit observe: no turn for source_id=%r kind=%s turns=%s",
+                    source_id[:28],
+                    kind,
+                    [turn.source_id[:28] for turn in list(self.turns.values())[:4]],
+                )
             return
         key, turn = matches[0]
         async with turn.lock:
