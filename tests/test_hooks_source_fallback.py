@@ -45,8 +45,12 @@ class _FakeCards:
         self._captured.append((source_id, kind))
 
 
-def test_dispatch_uses_turn_id_when_there_is_no_inbound_message(monkeypatch):
-    """没有 message id 时，用 payload 的 turn_id 兜底，事件不再被丢弃."""
+def test_dispatch_uses_session_id_when_there_is_no_inbound_message(monkeypatch):
+    """没有 message id 时，用 payload 的 session_id 兜底（不是 turn_id）。
+
+    Hermes 1.0 的 turn_id 是 `<session>:<iteration>`，与建卡用的 stream consumer uuid4()
+    不同源，拿它匹配永远失败；session_id 才是能反查回合的桥。
+    """
     import asyncio
 
     captured: list = []
@@ -68,17 +72,17 @@ def test_dispatch_uses_turn_id_when_there_is_no_inbound_message(monkeypatch):
     monkeypatch.setattr("hermes_lark_streaming.adapter.ACTIVE", {fake})
     monkeypatch.setattr(plugin_mod, "PLATFORM", "feishu", raising=False)
 
-    hooks_mod._dispatch("tool_start", {"turn_id": "turn-abc", "tool_call_id": "c1"})
+    hooks_mod._dispatch("tool_start", {"session_id": "sess-abc", "tool_call_id": "c1"})
     loop.run_until_complete(asyncio.sleep(0.05))
     loop.close()
 
     assert captured, "goal 轮次的事件不应被丢弃"
-    assert captured[0][0] == "turn-abc", captured
+    assert captured[0][0] == "sess-abc", captured
     assert captured[0][1] == "tool_start"
 
 
 def test_dispatch_still_drops_events_without_any_identity(monkeypatch):
-    """连 turn_id 都没有时才放弃——避免猜错回合、把内容写进别人的卡片."""
+    """连 session_id / session_key 都没有时才放弃，避免猜错回合."""
     captured: list = []
     _stub_env(monkeypatch, platform="feishu", message_id="")
 
@@ -95,5 +99,5 @@ def test_dispatch_ignores_other_platforms(monkeypatch):
 
     from hermes_lark_streaming import hooks as hooks_mod
 
-    hooks_mod._dispatch("tool_start", {"turn_id": "t1"})
+    hooks_mod._dispatch("tool_start", {})
     assert captured == []

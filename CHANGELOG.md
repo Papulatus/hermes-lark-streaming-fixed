@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.0] - 2026-12-09
+
+对齐 Hermes 1.0.0。**版本号规则从此镜像 Hermes**：`1.0.x` = 兼容 Hermes 1.0.0 的修复序列，
+`1.x.0` 留给下一个 Hermes 小版本（Hermes 1.1.1 → 本插件 1.11.0），不再使用 `+fixed` 后缀。
+
+### 修复（Hermes 1.0 破坏性变更导致）
+
+- **工具与思考面板重新出现。** Hermes 1.0 把「工具开始」从 `pre_tool_call` 拆成了新增的
+  `on_tool_start`（`tools/calls.py::_emit_on_tool_start_hook`，fail-open 观察者），
+  `pre_tool_call` 退回成只在审批/守卫环节触发的策略门。插件只订阅旧名，于是普通工具调用
+  **一个事件都收不到**——实测一整轮工具调用产生 0 个 tool 面板。现在两个名字都订阅：
+  `on_tool_start` 覆盖 1.0+，`pre_tool_call` 兼容 0.23.x。
+
+- **页脚恢复 model / context / tokens。** 之前靠 payload 的 `turn_id` 兜底来定位回合，但 1.0 的
+  `turn_id` 是 `<session_id>:<iteration>`（`agent/stream_delivery.py::_stream_hook_base_payload`），
+  而建卡用的是 stream consumer 自己的 `uuid4()`（`gateway/stream_consumer.py`）——**两个不同命名空间**。
+  实测对照：
+
+  ```
+  hook  source_id = '20261117_020016_228e7968:202'
+  卡片  turn id    = '66c474e9-3a03-494e-9de2-…'
+  ```
+
+  所以兜底从来没有成功过，事件全部被丢弃：页脚只剩本地计算的 `status`/`elapsed`，面板也不出现。
+  改用 `payload["session_id"]` 作兜底，并在 `controller.lookup_by_session()` 里用建卡时记下的
+  `session_key` 反查真正的回合。仍然不猜：session 对不上就丢弃，不会写进别人的卡片。
+
 ## [0.15.8+fixed] - 2026-12-08
 
 ### 修复

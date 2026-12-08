@@ -183,7 +183,7 @@ class StreamCardController(StreamingController):
 
         首选精确匹配 source_id（建卡用的是 ``message_id or reply_to or turn_id``）。
 
-        但 bounded hook（``post_api_request`` / ``post_tool_call`` 等，见 Hermes 的
+        bounded hook（``post_api_request`` / ``post_tool_call`` 等，见 Hermes 的
         ``plugins_dispatch._HOOK_TIMEOUT_BOUNDED_HOOKS``）跑在超时保护的工作线程上，那里读不到
         会话 contextvars，hook 取到的 source_id 会退化成 payload 的 ``turn_id``，与建卡时用的
         message id 不是同一个值。同步钩子（``on_stream_start`` / ``pre_tool_call``）先跑并记下
@@ -204,8 +204,36 @@ class StreamCardController(StreamingController):
             if turn.observer_turn_id and turn.observer_turn_id == source_id and not turn.closing
         ]
 
+    def lookup_by_session(self, session_id: str) -> str:
+        """用 session_id / session_key 反查在建回合的 source_id。
+
+        Hermes 1.0 里 hook payload 的 ``turn_id`` 是 ``<session_id>:<iteration>``，与 stream
+        consumer 建卡用的 ``uuid4()`` 完全无关；无入站消息的轮次（goal 自动继续、后台任务）
+        只能靠 session 这条线连上。返回最新的那个匹配回合的 source_id。
+        """
+        if not session_id:
+            return ""
+        best: tuple[str, str] | None = None
+        for turn in self.turns.values():
+            if turn.closing:
+                continue
+            key = turn.session.session_key or ""
+            if not key:
+                continue
+            # payload.session_id 是裸 session id；建卡时存的是完整 session_key，可能是
+            # `agent:main:feishu:dm:<chat>` 形式，也可能是 `<session>:<iteration>` 的前缀。
+            if key == session_id or key.endswith(session_id) or session_id.startswith(key):
+                best = (turn.source_id, key)
+        return best[0] if best else ""
+
     async def observe(self, source_id: str, kind: str, payload: dict[str, Any]) -> None:
         """官方 Hook 补充内容；缺少精确入站身份时不猜测当前聊天回合."""
+        # source_id 不是 message id / turn uuid 时，它是 session_id（hooks.py 的兜底）。
+        # 用建卡时记下的 session_key 反查真正的回合——这是 1.0 上唯一能连上的桥。
+        if not self.find_source(source_id):
+            bridged = self.lookup_by_session(source_id)
+            if bridged:
+                source_id = bridged
         if kind == "tool_end":
             call_id = str(payload.get("tool_call_id") or payload.get("call_id") or "")
             observer_id = str(payload.get("turn_id") or "")

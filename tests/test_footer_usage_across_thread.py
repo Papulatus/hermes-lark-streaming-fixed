@@ -97,11 +97,11 @@ def test_dispatch_prefers_payload_platform(monkeypatch):
 
     from hermes_lark_streaming import hooks as hooks_mod
 
-    hooks_mod.observe_usage(platform="feishu", turn_id="turn-abc")
+    hooks_mod.observe_usage(platform="feishu", session_id="sess-abc")
     loop.run_until_complete(asyncio.sleep(0.05))
     loop.close()
 
-    assert captured == [("turn-abc", "usage")], captured
+    assert captured == [("sess-abc", "usage")], captured
 
 
 def test_dispatch_ignores_other_platform_from_payload(monkeypatch):
@@ -112,5 +112,31 @@ def test_dispatch_ignores_other_platform_from_payload(monkeypatch):
     monkeypatch.setattr(real_context, "get_session_env", lambda name, default="": "")
     from hermes_lark_streaming import hooks as hooks_mod
 
-    hooks_mod.observe_usage(platform="telegram", turn_id="turn-abc")
+    hooks_mod.observe_usage(platform="telegram", session_id="sess-abc")
     assert captured == []
+
+
+def test_lookup_by_session_bridges_hook_to_card_turn():
+    """1.0 上 hook 的 turn_id 与建卡 uuid 不同源，必须靠 session_key 反查。
+
+    实测对照：hook source_id='20261117_020016_228e7968:202'，
+    卡片 turn id='66c474e9-3a03-494e-9de2-…'——两者永远匹配不上。
+    """
+    ctrl = _controller()
+    turn = _add_turn(ctrl, "chat_1", "chat_1", "66c474e9-3a03-494e-9de2-deadbeef0001")
+    turn.session.session_key = "agent:main:feishu:dm:oc_abc"
+
+    # payload.session_id 是裸 session id，能反查到建卡用的 source_id
+    assert ctrl.lookup_by_session("agent:main:feishu:dm:oc_abc") == turn.source_id
+    # 完全不相关的不猜
+    assert ctrl.lookup_by_session("agent:main:feishu:dm:oc_other") == ""
+    assert ctrl.lookup_by_session("") == ""
+
+
+def test_lookup_by_session_ignores_closing_turns():
+    """正在收尾的回合不能再接事件，否则内容会写进已定稿的卡片。"""
+    ctrl = _controller()
+    turn = _add_turn(ctrl, "chat_1", "chat_1", "uuid-1")
+    turn.session.session_key = "sess-x"
+    turn.closing = True
+    assert ctrl.lookup_by_session("sess-x") == ""

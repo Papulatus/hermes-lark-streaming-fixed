@@ -22,14 +22,21 @@ def _dispatch(kind: str, payload: dict[str, Any]) -> None:
     platform = str(payload.get("platform") or "") or get_session_env("HERMES_SESSION_PLATFORM")
     if platform != PLATFORM:
         return
-    # 入站 ID 由官方 contextvars 随观察事件传递，不使用模型 turn_id 匹配 Gateway UUID
+    # 入站 ID 由官方 contextvars 随观察事件传递
     source_id = get_session_env("HERMES_SESSION_MESSAGE_ID")
     if not source_id:
-        # goal 自动继续、后台轮次、计划任务没有入站消息，所以取不到 message id。
-        # 但 adapter.send_stream_frame 建卡时用的是 `message_id or reply_to or turn_id`——
-        # 这里必须用同一套兜底，否则会出现"卡片建得出来、answer 也在流，工具/思考面板
-        # 却永远填不进去"：实测 mini-wiki 的 goal 轮次整轮工具调用，卡片停在 seq=4。
-        source_id = str(payload.get("turn_id") or "")
+        # goal 自动继续、后台轮次、计划任务没有入站消息，取不到 message id。
+        #
+        # 注意：**不能**用 payload 的 `turn_id` 兜底。Hermes 1.0 里它形如
+        # `20261117_020016_228e7968:202`（session_id:iteration，见
+        # agent/stream_delivery.py::_stream_hook_base_payload），而建卡用的是 stream consumer
+        # 自己的 `uuid4()`（gateway/stream_consumer.py）。两者是不同的命名空间，实测对照：
+        #   hook  source_id = '20261117_020016_228e7968:202'
+        #   卡片  turn id    = '66c474e9-3a03-494e-9de2-...'
+        # 所以靠它永远匹配不上——现象就是"卡片在、正文在流，工具/思考面板全无、页脚缺
+        # model/context/tokens"。真正的桥是 session_key：建卡时记下 turn id，这里用
+        # session_id 反查（controller.lookup_by_session）。
+        source_id = str(payload.get("session_id") or "") or get_session_env("HERMES_SESSION_KEY")
     if not source_id:
         return
     home = get_hermes_home().resolve()
