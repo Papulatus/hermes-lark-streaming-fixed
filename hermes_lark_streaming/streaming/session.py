@@ -51,6 +51,7 @@ class CardSession:
         "segment_state",
         "sequence",
         "session_key",
+        "session_id",
         "split_disabled",
         "split_index",
         "state",
@@ -67,6 +68,9 @@ class CardSession:
         self.anchor_id: str | None = None
         self.chat_id = chat_id
         self.session_key: str | None = None
+        # Hermes 的裸会话号（`20261119_020809_71ef0126`）。hook payload 的 session_id 是同一个
+        # 值，而没有入站消息的轮次里它是唯一能回连到这张卡的标识——见 controller.lookup_by_session。
+        self.session_id: str | None = None
         self.state = SessionState.IDLE
         self.card_msg_id: str | None = None
         self.card_id: str | None = None

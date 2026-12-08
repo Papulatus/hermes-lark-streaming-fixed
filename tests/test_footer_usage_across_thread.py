@@ -124,12 +124,12 @@ def test_lookup_by_session_bridges_hook_to_card_turn():
     """
     ctrl = _controller()
     turn = _add_turn(ctrl, "chat_1", "chat_1", "66c474e9-3a03-494e-9de2-deadbeef0001")
-    turn.session.session_key = "agent:main:feishu:dm:oc_abc"
+    turn.session.session_id = "20261119_020809_71ef0126"
 
-    # payload.session_id 是裸 session id，能反查到建卡用的 source_id
-    assert ctrl.lookup_by_session("agent:main:feishu:dm:oc_abc") == turn.source_id
+    # payload.session_id 是裸会话号，能反查到建卡用的 source_id
+    assert ctrl.lookup_by_session("20261119_020809_71ef0126") == turn.source_id
     # 完全不相关的不猜
-    assert ctrl.lookup_by_session("agent:main:feishu:dm:oc_other") == ""
+    assert ctrl.lookup_by_session("20261119_020809_ffffffff") == ""
     assert ctrl.lookup_by_session("") == ""
 
 
@@ -137,6 +137,6 @@ def test_lookup_by_session_ignores_closing_turns():
     """正在收尾的回合不能再接事件，否则内容会写进已定稿的卡片。"""
     ctrl = _controller()
     turn = _add_turn(ctrl, "chat_1", "chat_1", "uuid-1")
-    turn.session.session_key = "sess-x"
+    turn.session.session_id = "sess-x"
     turn.closing = True
     assert ctrl.lookup_by_session("sess-x") == ""

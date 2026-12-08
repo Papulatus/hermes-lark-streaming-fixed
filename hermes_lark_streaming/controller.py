@@ -63,6 +63,7 @@ class StreamCardController(StreamingController):
         source_id: str,
         finalize: bool = False,
         session_key: str = "",
+        session_id: str = "",
     ) -> bool:
         """消费累计正文；只有成功落地才向宿主确认投递."""
         if key in self._finished:
@@ -74,6 +75,7 @@ class StreamCardController(StreamingController):
         if turn is None:
             session = CardSession(source_id, chat_id, asyncio.get_running_loop())
             session.session_key = session_key
+            session.session_id = session_id
             session.anchor_id = reply_to
             turn = self.turns[key] = Turn(session, source_id)
         async with turn.lock:
@@ -205,26 +207,26 @@ class StreamCardController(StreamingController):
         ]
 
     def lookup_by_session(self, session_id: str) -> str:
-        """用 session_id / session_key 反查在建回合的 source_id。
+        """用 Hermes 的 session_id 反查在建回合的 source_id。
 
-        Hermes 1.0 里 hook payload 的 ``turn_id`` 是 ``<session_id>:<iteration>``，与 stream
-        consumer 建卡用的 ``uuid4()`` 完全无关；无入站消息的轮次（goal 自动继续、后台任务）
-        只能靠 session 这条线连上。返回最新的那个匹配回合的 source_id。
+        Hermes 1.0 里三套 ID 互不相干：
+        * hook payload 的 ``turn_id`` = ``<session_id>:<iteration>``（agent 侧）
+        * stream consumer 建卡用的 ``turn_id`` = ``uuid4()``（gateway 侧，见
+          ``gateway/stream_consumer.py``）
+        * hook payload 的 ``session_id`` = ``20261119_020809_71ef0126`` 这种裸会话号
+
+        没有入站消息的轮次（goal 自动继续、后台任务）里 ``HERMES_SESSION_MESSAGE_ID`` 为空，
+        唯一稳定的共同标识就是 ``session_id``——前提是建卡时把它记下来
+        （``CardSession.session_id``，见 ``adapter.send_stream_frame``）。
         """
         if not session_id:
             return ""
-        best: tuple[str, str] | None = None
-        for turn in self.turns.values():
+        for key, turn in self.turns.items():
             if turn.closing:
                 continue
-            key = turn.session.session_key or ""
-            if not key:
-                continue
-            # payload.session_id 是裸 session id；建卡时存的是完整 session_key，可能是
-            # `agent:main:feishu:dm:<chat>` 形式，也可能是 `<session>:<iteration>` 的前缀。
-            if key == session_id or key.endswith(session_id) or session_id.startswith(key):
-                best = (turn.source_id, key)
-        return best[0] if best else ""
+            if turn.session.session_id and turn.session.session_id == session_id:
+                return turn.source_id
+        return ""
 
     async def observe(self, source_id: str, kind: str, payload: dict[str, Any]) -> None:
         """官方 Hook 补充内容；缺少精确入站身份时不猜测当前聊天回合."""

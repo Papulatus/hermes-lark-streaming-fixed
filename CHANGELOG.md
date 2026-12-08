@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.2] - 2026-12-09
+
+### 修复
+
+- **goal 自动继续的轮次重新把思考/工具收进面板，并恢复页脚。**
+
+  1.0.1 的桥接用的是 `session_key`，但 Hermes 1.0 里两者格式对不上——实测：
+
+  ```
+  hook payload  session_id = '20261119_020809_71ef0126'   ← 裸会话号
+  卡片建的 turn_id          = 'da72ea23-a1bd-4289-8279-…'  ← stream consumer 的 uuid4()
+  建卡时存的 session_key    = agent:main:feishu:…          ← 第三种格式
+  ```
+
+  `lookup_by_session` 拿 session_key 去 `endswith/startswith` 比对，永远不成立，于是每条
+  observe 事件都打 `no turn for source_id`、全部丢弃。表现正是用户看到的：**goal 第一轮
+  卡片完整（17 个面板 + 页脚），之后每轮退化成一条裸 markdown 卡片，思考/工具/页脚全无**。
+
+  修法：建卡时把 `HERMES_SESSION_ID` 一起记到 `CardSession.session_id`，`lookup_by_session`
+  直接精确比对 hook payload 的 `session_id`。这是 1.0 里唯一同源的标识。
+
+  仍然是精确匹配、不猜：session_id 对不上就丢弃，绝不写进别的回合的卡片。
+
 ## [1.0.1] - 2026-12-09
 
 补上 1.0.0 漏掉的工具面板修复。

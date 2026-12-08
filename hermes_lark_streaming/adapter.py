@@ -100,6 +100,7 @@ class FeishuStreamingAdapter(builtin.FeishuAdapter):
                 source_id=source_id,
                 finalize=finalize,
                 session_key=get_session_env("HERMES_SESSION_KEY"),
+                session_id=get_session_env("HERMES_SESSION_ID"),
             )
         except Exception:
             _logger.exception("Native card frame failed; returning delivery failure to Hermes")
