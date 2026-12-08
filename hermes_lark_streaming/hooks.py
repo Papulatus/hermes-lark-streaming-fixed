@@ -16,7 +16,11 @@ def _dispatch(kind: str, payload: dict[str, Any]) -> None:
     from .adapter import ACTIVE
     from .plugin import PLATFORM
 
-    if get_session_env("HERMES_SESSION_PLATFORM") != PLATFORM:
+    # bounded hook（post_api_request / post_tool_call）跑在超时保护的工作线程上，那里可能
+    # 读不到会话 contextvars（见 plugins_dispatch._HOOK_TIMEOUT_BOUNDED_HOOKS）。这类事件的
+    # payload 自带 platform，优先用它；同步钩子没有该字段时再回落到环境变量。
+    platform = str(payload.get("platform") or "") or get_session_env("HERMES_SESSION_PLATFORM")
+    if platform != PLATFORM:
         return
     # 入站 ID 由官方 contextvars 随观察事件传递，不使用模型 turn_id 匹配 Gateway UUID
     source_id = get_session_env("HERMES_SESSION_MESSAGE_ID")

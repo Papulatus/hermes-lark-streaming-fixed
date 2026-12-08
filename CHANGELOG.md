@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.15.8+fixed] - 2026-12-08
+
+### 修复
+
+- **完成态卡片页脚不再缺数据（`model` / `context` / `tokens` 三个字段恢复）。**
+
+  用户反馈"页脚没了部分数据"。实测卡片实体确认：页脚只剩 `✅ Completed · 52.4s`，而配置里
+  要的是 5 个字段（`status, elapsed, context, model, tokens`）。
+
+  前两个是本机算的，后三个**全靠 `post_api_request` 这一个事件**填。而 Hermes 把这个钩子放进了
+  `_HOOK_TIMEOUT_BOUNDED_HOOKS`（超时保护），回调跑在工作线程上——**同步钩子一律正常**
+  （`on_stream_start` / `on_stream_delta` / `pre_tool_call` 都不在名单里），只有 bounded 钩子取不到
+  会话 contextvars：
+
+  | 钩子 | 是否 bounded | 现象 |
+  |---|---|---|
+  | `on_stream_start` / `on_stream_delta` | 否 | 思考面板正常 |
+  | `pre_tool_call` | 否 | 工具面板正常 |
+  | `post_api_request` | **是** | source_id 退化成 `turn_id`，定位失败 |
+
+  两处改动：
+
+  1. `hooks._dispatch` 的支持平台改为**优先取 payload 的 `platform`**，`get_session_env` 只作兜底。
+  2. `controller.find_source` 精确匹配失败时，**回连同步钩子记下的 `observer_turn_id`**——同步钩子
+     先跑且环境变量可用，所以它总能先把这一字段写进回合。
+
+  仍然不猜：`observer_turn_id` 为空、或 id 对不上任何回合时，事件照旧丢弃，不会把内容写进别人的卡片。
+
 ## [0.15.7+fixed] - 2026-12-08
 
 ### 修复

@@ -179,7 +179,30 @@ class StreamCardController(StreamingController):
             self._finished.popitem(last=False)
 
     def find_source(self, source_id: str) -> list[tuple[str, Turn]]:
-        return [(key, turn) for key, turn in self.turns.items() if turn.source_id == source_id and not turn.closing]
+        """按入站身份定位回合。
+
+        首选精确匹配 source_id（建卡用的是 ``message_id or reply_to or turn_id``）。
+
+        但 bounded hook（``post_api_request`` / ``post_tool_call`` 等，见 Hermes 的
+        ``plugins_dispatch._HOOK_TIMEOUT_BOUNDED_HOOKS``）跑在超时保护的工作线程上，那里读不到
+        会话 contextvars，hook 取到的 source_id 会退化成 payload 的 ``turn_id``，与建卡时用的
+        message id 不是同一个值。同步钩子（``on_stream_start`` / ``pre_tool_call``）先跑并记下
+        ``observer_turn_id``，这里据此回连同一回合——否则 bounded hook 的事件全部定位失败，
+        表现为完成态卡片页脚整块缺数据（实测 model / context / tokens 三个字段全空，
+        只剩本地计算的 status 与 elapsed）。
+        """
+        matches = [
+            (key, turn)
+            for key, turn in self.turns.items()
+            if turn.source_id == source_id and not turn.closing
+        ]
+        if matches or not source_id:
+            return matches
+        return [
+            (key, turn)
+            for key, turn in self.turns.items()
+            if turn.observer_turn_id and turn.observer_turn_id == source_id and not turn.closing
+        ]
 
     async def observe(self, source_id: str, kind: str, payload: dict[str, Any]) -> None:
         """官方 Hook 补充内容；缺少精确入站身份时不猜测当前聊天回合."""
